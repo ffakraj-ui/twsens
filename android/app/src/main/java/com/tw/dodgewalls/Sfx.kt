@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
@@ -121,6 +122,105 @@ class Sfx {
     }
     private val bStart by lazy {
         mix(tone(440.0, 0.12, 0.28), tone(660.0, 0.2, 0.30, 660.0, 0.1))
+    }
+
+    // ---- background music: a 4 second loop (120 bpm), built once -------
+
+    private var music: AudioTrack? = null
+    private val musicLock = Any()
+
+    private fun musicLoop(): ShortArray {
+        val n = (rate * 4.0).toInt()      // 4 s = 8 beats at 120 bpm
+        val out = FloatArray(n)
+
+        fun putTone(startSec: Double, dur: Double, freq: Double, vol: Double, slideTo: Double, saw: Boolean) {
+            val s0 = (rate * startSec).toInt()
+            val len = (rate * dur).toInt()
+            var ph = 0.0
+            for (i in 0 until len) {
+                val idx = (s0 + i) % n
+                val t = i.toDouble() / len
+                val f = freq + (slideTo - freq) * t
+                ph += 2 * PI * f / rate
+                val v = if (saw) 2.0 * ((ph / (2 * PI)) % 1.0) - 1.0 else sin(ph)
+                val env = min(1.0, i / (rate * 0.005)) * (1.0 - t)
+                out[idx] += (v * env * vol).toFloat()
+            }
+        }
+
+        fun putNoise(startSec: Double, dur: Double, vol: Double) {
+            val s0 = (rate * startSec).toInt()
+            val len = (rate * dur).toInt()
+            for (i in 0 until len) {
+                val idx = (s0 + i) % n
+                val t = i.toDouble() / len
+                out[idx] += (Random.nextDouble(-1.0, 1.0) * (1.0 - t) * vol).toFloat()
+            }
+        }
+
+        // kick on every beat
+        for (b in 0 until 8) putTone(b * 0.5, 0.18, 130.0, 0.5, 45.0, false)
+        // hats on the off beats
+        for (b in 0 until 16) putNoise(b * 0.25 + 0.125, 0.04, 0.1)
+        // bass line (A minor)
+        val bass = doubleArrayOf(110.0, 110.0, 130.81, 110.0, 164.81, 146.83, 130.81, 164.81)
+        for (b in 0 until 8) putTone(b * 0.5, 0.42, bass[b], 0.15, bass[b], true)
+        // arpeggio on 16th notes
+        val arp = doubleArrayOf(440.0, 523.25, 659.25, 523.25, 440.0, 587.33, 659.25, 880.0)
+        for (i in 0 until 32) putTone(i * 0.125, 0.12, arp[i % arp.size], 0.05, arp[i % arp.size], false)
+
+        var peak = 0f
+        for (v in out) peak = maxOf(peak, abs(v))
+        val scale = if (peak > 1f) 1f / peak else 1f
+        return ShortArray(n) { (out[it] * scale * Short.MAX_VALUE * 0.85f).toInt().toShort() }
+    }
+
+    private val bMusic by lazy { musicLoop() }
+
+    fun startMusic() {
+        synchronized(musicLock) {
+            if (music != null) return
+            try {
+                val buf = bMusic
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(buf.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(buf, 0, buf.size)
+                track.setLoopPoints(0, buf.size, -1)
+                track.setVolume(0.55f)
+                track.play()
+                music = track
+            } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    fun stopMusic() {
+        synchronized(musicLock) {
+            try { music?.stop(); music?.release() } catch (e: Exception) { /* ignore */ }
+            music = null
+        }
+    }
+
+    fun pauseMusic() {
+        synchronized(musicLock) { try { music?.pause() } catch (e: Exception) { /* ignore */ } }
+    }
+
+    fun resumeMusic() {
+        synchronized(musicLock) { try { music?.play() } catch (e: Exception) { /* ignore */ } }
     }
 
     fun pass() { play(bPass) }

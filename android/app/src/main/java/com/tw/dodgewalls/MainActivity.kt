@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var cameraStarted = false
     private var reuseBitmap: Bitmap? = null
+    private var lastDetect = 0L
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -93,29 +94,14 @@ class MainActivity : ComponentActivity() {
                 .build()
             val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
                 .setBaseOptions(base)
-                .setRunningMode(RunningMode.LIVE_STREAM)
+                .setRunningMode(RunningMode.IMAGE)
                 .setNumFaces(1)
-                .setMinFaceDetectionConfidence(0.4f)
-                .setMinTrackingConfidence(0.4f)
-                .setResultListener { result, _ -> onLandmarks(result) }
-                .setErrorListener { e -> Log.w(TAG, "landmarker error: " + e.message) }
+                .setMinFaceDetectionConfidence(0.5f)
+                .setMinTrackingConfidence(0.5f)
                 .build()
             landmarker = FaceLandmarker.createFromOptions(this, opts)
         } catch (e: Exception) {
             Log.e(TAG, "landmarker load failed", e)
-        }
-    }
-
-    /** Called by MediaPipe on its own thread whenever a frame is done. */
-    private fun onLandmarks(result: com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult) {
-        val faces = result.faceLandmarks()
-        if (faces.isNotEmpty() && faces[0].size > 168) {
-            val f = faces[0]
-            val x = f[1].x()
-            val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
-            runOnUiThread { gameView.onFace(x, y) }
-        } else {
-            runOnUiThread { gameView.onNoFace() }
         }
     }
 
@@ -149,13 +135,19 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    /** One camera frame -> MediaPipe (async, tracking) -> head position. */
+    /** One camera frame -> MediaPipe -> head position (synchronous, reliable). */
     private fun analyze(image: ImageProxy) {
         val lm = landmarker
         if (lm == null) {
             image.close()
             return
         }
+        val t = SystemClock.uptimeMillis()
+        if (t - lastDetect < 25) {   // up to ~40 fps, backpressure drops the rest
+            image.close()
+            return
+        }
+        lastDetect = t
         try {
             val plane = image.planes[0]
             val pixelStride = plane.pixelStride
@@ -176,12 +168,31 @@ class MainActivity : ComponentActivity() {
             val opts = ImageProcessingOptions.builder()
                 .setRotationDegrees(image.imageInfo.rotationDegrees)
                 .build()
-            lm.detectAsync(mpImage, opts, SystemClock.uptimeMillis())
+            val result = lm.detect(mpImage, opts)
+            val faces = result.faceLandmarks()
+            if (faces.isNotEmpty() && faces[0].size > 168) {
+                val f = faces[0]
+                val x = f[1].x()
+                val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
+                post { gameView.onFace(x, y) }
+            } else {
+                post { gameView.onNoFace() }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "analyze failed", e)
         } finally {
             image.close()
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        gameView.onPauseGame()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        gameView.onResumeGame()
     }
 
     override fun onDestroy() {

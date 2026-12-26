@@ -303,7 +303,7 @@ class GameView(context: Context) : View(context) {
             else -> 0
         }
         val lift = baseY - headY
-        liftSm += (lift - liftSm) * 0.5f
+        liftSm += (lift - liftSm) * 0.7f
         val wasUp = up
         up = if (up) liftSm > JUMP_TH * 0.4f else liftSm > JUMP_TH
         if (up && !wasUp) sfxJump()
@@ -835,6 +835,10 @@ class GameView(context: Context) : View(context) {
             c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
         }
 
+        if (!faceSeen && phase == PHASE_PLAY) {
+            label(c, "Show your face to the camera", cx, chh * 0.66f, 15f, 0xFFFFD23F.toInt())
+        }
+
         // reverse tag
         if (reverseShown) {
             label(c, "REVERSE!  left \u2194 right", cx, chh * 0.70f, 15f, 0xFFFF5D7A.toInt())
@@ -995,6 +999,7 @@ class GameView(context: Context) : View(context) {
             if (phase == PHASE_HOME) {
                 if (playBtn.contains(event.x, event.y)) {
                     sfx.start()
+                    sfx.startMusic()
                     phase = PHASE_CALIB
                     calibStart = 0.0
                     calibSx = 0f
@@ -1011,4 +1016,8 @@ class GameView(context: Context) : View(context) {
     }
 
     fun isRunning() = phase == PHASE_PLAY || phase == PHASE_OVER || phase == PHASE_COUNT || phase == PHASE_CALIB
+
+    fun onPauseGame() { sfx.pauseMusic() }
+
+    fun onResumeGame() { if (phase != PHASE_HOME) sfx.resumeMusic() }
 }
