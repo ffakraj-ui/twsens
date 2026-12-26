@@ -477,11 +477,11 @@ class GameView(context: Context) : View(context) {
 
         if (shake > 0f) shake = max(0f, shake - dt * 3f)
 
-        draw(c)
+        render(c)
         invalidate()
     }
 
-    private fun draw(c: Canvas) {
+    private fun render(c: Canvas) {
         c.drawColor(0xFF02120c.toInt())
         // backdrop glow
         fill.shader = null
