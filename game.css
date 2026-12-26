@@ -345,3 +345,14 @@ button:disabled { opacity: 0.5; }
   opacity: 0.95;
   transition: left 0.18s ease-out;
 }
+
+/* reverse walls tag */
+.rev-tag {
+  display: none;
+  margin-bottom: 4px;
+  font-size: 15px; font-weight: 900; letter-spacing: 0.14em;
+  color: #ff5d7a;
+  text-shadow: 0 0 18px rgba(255, 93, 122, 0.7), 0 3px 10px rgba(0, 0, 0, 0.9);
+}
+.rev-tag.on { display: block; animation: revBlink 0.55s infinite alternate; }
+@keyframes revBlink { from { opacity: 0.55; } to { opacity: 1; } }

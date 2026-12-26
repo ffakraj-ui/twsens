@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '6.0.0';
-  var BUILD = '2026-12-26 14:55 IST';
+  var VERSION = '7.0.0';
+  var BUILD = '2026-12-26 15:40 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -34,11 +34,16 @@
 
   // Speed ramps up smoothly with the wall number, Temple-Run style: a little
   // faster every wall instead of sudden jumps between levels.
-  var SPEED_START = 2.1, SPEED_END = 3.3;
-  function speedAt(index) {
-    var t = Math.max(0, Math.min(1, (index - 1) / (TOTAL - 1)));
-    return SPEED_START + (SPEED_END - SPEED_START) * Math.pow(t, 1.25);
+  // +1% speed after every 10 walls passed
+  var SPEED_BASE = 2.1;
+  function speedNow() {
+    var steps = Math.floor((dodged + hits) / 10);
+    return SPEED_BASE * (1 + 0.01 * steps);
   }
+
+  // the last 5 walls are "reverse" walls: left is right and right is left
+  var REVERSE_FROM = TOTAL - 4;      // walls 96..100
+  function isReverse(index) { return index >= REVERSE_FROM; }
 
   var LEVELS = [
     { name: 'LEVEL 1', sub: 'DODGE THE WALLS', gapMoves: false, from: 1 },
@@ -75,7 +80,7 @@
     stage: $('stage'), canvas: $('view'), video: $('video'),
     wallCount: $('wallCount'), hits: $('hits'), passed: $('passedCount'), progressFill: $('progressFill'),
     levelHead: $('levelHead'), lh1: $('lh1'), lh2: $('lh2'), dots: $('dots'),
-    introTitle: $('introTitle'), youTarget: $('youTarget'),
+    introTitle: $('introTitle'), youTarget: $('youTarget'), revTag: $('revTag'),
     cue: $('cue'), hint: $('hint'), hintArrow: $('hintArrow'), timeFill: $('timeFill'),
     msg: $('msg'),
     camWrap: $('camWrap'), leanDot: $('leanDot'), youDot: $('youDot'), youJump: $('youJump'),
@@ -106,7 +111,8 @@
   var moveFlashUntil = 0;
   var barShown = -1;
   var overrideInput = null;             // { lean, up } — test hook
-  var jumpLift = 0;                     // camera lift while jumping
+  var jumpAnim = 0, jumpVel = 0;        // spring for the jump camera
+  var focalNow = 0;                     // FOCAL with the jump zoom
   var paused = false;                    // test hook: freeze the simulation
 
   var CW = 0, CH = 0, cx = 0, cy = 0, FOCAL = 0;
@@ -274,19 +280,19 @@
     updateHud();
   }
 
-  function currentSpeed() {
-    for (var i = 0; i < walls.length; i++) {
-      if (!walls[i].resolved) return speedAt(walls[i].index);
-    }
-    return SPEED_END;
+  function currentSpeed() { return speedNow(); }
+
+  // am I currently in the right spot for this gap?
+  function inGap(gap, index) {
+    var l = isReverse(index) ? -lean : lean;   // reverse walls swap left and right
+    if (gap === 'left') return l === -1;
+    if (gap === 'right') return l === 1;
+    if (gap === 'jump') return up;
+    return l === 0 && !up;
   }
 
   function judge(w) {
-    var ok;
-    if (w.gap === 'left') ok = lean === -1;
-    else if (w.gap === 'right') ok = lean === 1;
-    else if (w.gap === 'jump') ok = up;
-    else ok = lean === 0 && !up;
+    var ok = inGap(w.gap, w.index);
 
     if (ok) {
       dodged++;
@@ -352,6 +358,7 @@
       if (lv !== levelShown) { levelShown = lv; showBanner(lv); }
       setCue(nearest.gap, nd);
       setTarget(nearest.gap);
+      setReverse(isReverse(nearest.index));
     } else {
       setCue(null, 0);
       setTarget(null);
@@ -359,6 +366,15 @@
 
     // finished?
     if (nextWall > TOTAL && walls.length === 0) endGame();
+  }
+
+  // reverse walls: show a clear REVERSE tag
+  var reverseShown = false;
+  function setReverse(on) {
+    if (on === reverseShown) return;
+    reverseShown = on;
+    el.revTag.className = 'rev-tag' + (on ? ' on' : '');
+    if (on) { showMsg('REVERSE!', 900); sfx.level(); }
   }
 
   // green dot on the YOU track: where the gap is, so you know where to go
@@ -452,7 +468,7 @@
   // ---- drawing -----------------------------------------------------------
 
   function proj(x, y, z) {
-    var s = FOCAL / Math.max(z, 0.05);
+    var s = (focalNow || FOCAL) / Math.max(z, 0.05);
     return { x: cx + (x - camX) * s, y: cy + (y - camY) * s, s: s };
   }
 
@@ -590,7 +606,7 @@
     ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
   }
 
-  function drawTile(r, d, hit) {
+  function drawTile(r, d, hit, good) {
     var a = proj(r.x0, r.y0, d), b = proj(r.x1, r.y1, d);
     var x = a.x, y = a.y, w = b.x - a.x, h = b.y - a.y;
     if (w < 0.5 || h < 0.5) return;
@@ -625,8 +641,8 @@
 
     // white rounded outline, like the video's tiles
     var rad = Math.min(w, h) * 0.1;
-    ctx.strokeStyle = hit ? '#ff3d6e' : 'rgba(255, 235, 245, 0.85)';
-    ctx.lineWidth = Math.max(1.2, Math.min(w, h) / 40);
+    ctx.strokeStyle = hit ? '#ff3d6e' : (good ? '#38ff9a' : 'rgba(255, 235, 245, 0.85)');
+    ctx.lineWidth = Math.max(1.2, Math.min(w, h) / 40) * (good ? 1.5 : 1);
     roundRect(x, y, w, h, rad);
     ctx.stroke();
   }
@@ -644,6 +660,7 @@
 
   function drawWall(w, d) {
     var g = gapRectNow(w);
+    var good = !w.resolved && inGap(w.gap, w.index);
 
     // 3 x 3 tiles; a tile whose centre is inside the gap is left out
     for (var rr = 0; rr < 3; rr++) {
@@ -651,7 +668,7 @@
         var t = cellRect(cc, rr);
         var tcx = (t.x0 + t.x1) / 2, tcy = (t.y0 + t.y1) / 2;
         if (tcx > g.x0 && tcx < g.x1 && tcy > g.y0 && tcy < g.y1) continue;
-        drawTile(t, d, w.hit);
+        drawTile(t, d, w.hit, good);
       }
     }
 
@@ -698,10 +715,11 @@
         }
       }
     } else {
-      ctx.strokeStyle = 'rgba(255, 210, 63, 0.35)';
+      var frame = good ? '#38ff9a' : '#ffd23f';
+      ctx.strokeStyle = good ? 'rgba(56, 255, 154, 0.4)' : 'rgba(255, 210, 63, 0.35)';
       ctx.lineWidth = lw * 2.4;
       ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
-      ctx.strokeStyle = '#ffd23f';
+      ctx.strokeStyle = frame;
       ctx.lineWidth = lw;
       ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
     }
@@ -921,8 +939,13 @@
 
     // camera bob while running + a lift when you jump
     var t = ts / 1000;
-    jumpLift += ((up ? 0.5 : 0) - jumpLift) * Math.min(1, dt * 14);
-    camY = Math.sin(t * 9) * 0.012 - jumpLift;
+    // jump camera: a spring so it shoots up, overshoots a little and settles
+    var jt = up ? 1 : 0;
+    jumpVel += ((jt - jumpAnim) * 210 - jumpVel * 20) * dt;
+    jumpAnim += jumpVel * dt;
+    if (jumpAnim < -0.15) { jumpAnim = -0.15; jumpVel = 0; }
+    focalNow = FOCAL * (1 + 0.05 * jumpAnim);
+    camY = Math.sin(t * 9) * 0.012 - jumpAnim * 0.5;
 
     if (introUntil && ts > introUntil) { el.introTitle.className = 'intro-title'; introUntil = 0; }
     if (shake > 0) shake = Math.max(0, shake - dt * 3);
