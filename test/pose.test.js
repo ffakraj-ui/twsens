@@ -119,8 +119,20 @@ function settle(tracker, yaw, pitch, startMs, frames) {
   r = t.update(0, -20, 1800);
   ok('-20 deg pitch -> DOWN', r.direction === 'DOWN');
 
-  r = t.update(20, 20, 1900);
-  ok('both axes -> UP-LEFT', r.direction === 'UP_LEFT');
+  ok('no diagonal direction exists', POSE.DIRECTIONS.indexOf('UP_LEFT') === -1 && POSE.DIRECTIONS.length === 5);
+}
+
+{
+  // both axes over the threshold at once: only the stronger one is reported
+  const t = new POSE.DirectionTracker({ minHoldMs: 0 });
+  let r = settle(t, 20, 20, 0, 3);
+  ok('yaw 20, pitch 20 -> LEFT (yaw at least as strong)', r.direction === 'LEFT', 'got ' + r.direction);
+
+  r = settle(t, 14, 30, 300, 6);
+  ok('yaw 14, pitch 30 -> UP (pitch stronger)', r.direction === 'UP', 'got ' + r.direction);
+
+  r = settle(t, -25, 15, 600, 6);
+  ok('yaw -25, pitch 15 -> RIGHT (yaw stronger)', r.direction === 'RIGHT', 'got ' + r.direction);
 }
 
 {

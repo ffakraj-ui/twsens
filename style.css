@@ -167,9 +167,7 @@ button.primary {
 
 .badge[data-dir="CENTER"] { color: var(--muted); }
 .badge[data-dir="LEFT"], .badge[data-dir="RIGHT"],
-.badge[data-dir="UP"], .badge[data-dir="DOWN"],
-.badge[data-dir="UP_LEFT"], .badge[data-dir="UP_RIGHT"],
-.badge[data-dir="DOWN_LEFT"], .badge[data-dir="DOWN_RIGHT"] {
+.badge[data-dir="UP"], .badge[data-dir="DOWN"] {
   color: var(--accent);
   border-color: var(--accent);
 }

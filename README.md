@@ -1,7 +1,7 @@
 # twsens — head direction sensor
 
 A camera tool that watches your head and says where it is pointing:
-**LEFT**, **RIGHT**, **UP**, **DOWN**, **CENTER** (plus the four diagonals).
+**LEFT**, **RIGHT**, **UP**, **DOWN** — and **CENTER** when your head is straight.
 
 Everything runs in the browser. No server, no account, no upload — the video
 never leaves your device. No settings to fiddle with.
@@ -31,7 +31,7 @@ and open `http://localhost:8000` in Chrome.
 
 | Field | Meaning |
 |---|---|
-| Big label | Current direction: `LEFT`, `RIGHT`, `UP`, `DOWN`, `CENTER`, `UP-LEFT`, … (`WAIT` for the 3 seconds while centring) |
+| Big label | Current direction: `LEFT`, `RIGHT`, `UP`, `DOWN`, or `CENTER` when straight (`WAIT` for the 3 seconds while centring) |
 | Yaw | Head turned left (+) / right (−), in degrees |
 | Pitch | Head up (+) / down (−), in degrees |
 | Roll | Tilt of the eye line, display only |
@@ -54,8 +54,10 @@ you want a new centre, press **Stop camera** and **Start camera** again.
   the camera (smaller z), so `atan2(-dz, |dx,dy|)` grows.
 - **Smoothing** — adaptive exponential moving average (weight 0.8): small noise
   is damped, a big jump is followed in the same frame.
-- **Direction** — per-axis hysteresis: an axis has to cross 12° to claim a
-  direction and has to fall below 6° to let go, so the label does not flicker.
+- **Direction** — only four: LEFT, RIGHT, UP, DOWN (no diagonals). Per-axis
+  hysteresis: an axis has to cross 12° to claim a direction and has to fall
+  below 6° to let go, so the label does not flicker. If both axes are over the
+  threshold at once, the stronger angle wins.
 - **No stability delay** — a new direction is emitted on the very frame the
   threshold is crossed (minHoldMs = 0).
 

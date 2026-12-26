@@ -6,8 +6,8 @@
   'use strict';
 
   var POSE = window.TWSENS_POSE;
-  var VERSION = '1.1.0';
-  var BUILD = '2026-12-26 10:05 IST';
+  var VERSION = '1.1.1';
+  var BUILD = '2026-12-26 10:20 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -20,8 +20,7 @@
   var FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 
   var ARROWS = {
-    CENTER: '•', LEFT: '←', RIGHT: '→', UP: '↑', DOWN: '↓',
-    UP_LEFT: '↖', UP_RIGHT: '↗', DOWN_LEFT: '↙', DOWN_RIGHT: '↘'
+    CENTER: '•', LEFT: '←', RIGHT: '→', UP: '↑', DOWN: '↓'
   };
 
   var $ = function (id) { return document.getElementById(id); };

@@ -77,7 +77,7 @@
     invertPitch: false // swap UP <-> DOWN
   };
 
-  var DIRECTIONS = ['CENTER', 'LEFT', 'RIGHT', 'UP', 'DOWN', 'UP_LEFT', 'UP_RIGHT', 'DOWN_LEFT', 'DOWN_RIGHT'];
+  var DIRECTIONS = ['CENTER', 'LEFT', 'RIGHT', 'UP', 'DOWN'];
 
   /** One axis of the hysteresis: returns -1, 0 or +1. */
   function axisState(value, prevSign, enter, exit) {
@@ -87,12 +87,14 @@
     return 0;
   }
 
-  function labelFor(ySign, pSign) {
-    if (!ySign && !pSign) return 'CENTER';
-    var v = pSign > 0 ? 'UP' : (pSign < 0 ? 'DOWN' : '');
-    var h = ySign > 0 ? 'LEFT' : (ySign < 0 ? 'RIGHT' : '');
-    if (v && h) return v + '_' + h;
-    return v || h;
+  // Only four directions. When both axes are active the stronger one wins.
+  function labelFor(ySign, pSign, yaw, pitch) {
+    if (ySign && pSign) {
+      if (Math.abs(yaw) >= Math.abs(pitch)) pSign = 0; else ySign = 0;
+    }
+    if (ySign) return ySign > 0 ? 'LEFT' : 'RIGHT';
+    if (pSign) return pSign > 0 ? 'UP' : 'DOWN';
+    return 'CENTER';
   }
 
   /**
@@ -175,7 +177,7 @@
     this.yawSign = axisState(this.smoothYaw, this.yawSign, c.enterDeg, c.exitDeg);
     this.pitchSign = axisState(this.smoothPitch, this.pitchSign, c.enterDeg, c.exitDeg);
 
-    var dir = labelFor(this.yawSign, this.pitchSign);
+    var dir = labelFor(this.yawSign, this.pitchSign, this.smoothYaw, this.smoothPitch);
 
     if (dir !== this.candidate) {
       this.candidate = dir;
