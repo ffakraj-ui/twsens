@@ -1,4 +1,4 @@
-# twsens — head direction sensor
+# twsens — head direction sensor + head-dodge game
 
 A camera tool that watches your head and says where it is pointing:
 **LEFT**, **RIGHT**, **UP**, **DOWN** — and **CENTER** when your head is straight.
@@ -91,6 +91,25 @@ window.twsens.stop();
 The `headpose` event fires only when the direction changes, so it is cheap to
 subscribe to.
 
+## The game — `game.html`
+
+A neon corridor, 20 red walls coming at you. Each wall has one gap: lean left,
+lean right, duck, or stay centre to get through it.
+
+- **Start game** → camera + 3 s to centre your head → 3-2-1 → walls start.
+- **Level 1** (walls 1–4) normal speed · **Level 2** (5–10) *FASTER!* ·
+  **Level 3** (11–15) *THE GAP MOVES!* — the gap jumps to another spot just
+  before the wall reaches you · **FINAL 5** (16–20) *SUPER FAST!*
+- HUD: wall counter, hit counter, 20 dots, and a `LEAN LEFT / LEAN RIGHT /
+  DUCK / STAY CENTER` hint for the wall you are about to reach.
+- The result screen shows how many of the 20 walls you dodged and how many hit
+  you. **Play again** restarts without redoing the 3 s centre.
+
+Head input: the nose tip's position relative to the calibrated centre —
+sideways shift = lean (right/left), downward shift = duck. Thresholds are 4.5%
+of the frame width and 5% of the frame height (`LEAN_TH`, `DUCK_TH` in
+`game.js`).
+
 ## Files
 
 | File | What it is |
@@ -99,6 +118,7 @@ subscribe to.
 | `style.css` | Styling |
 | `pose.js` | Angle maths and the direction state machine (no DOM) |
 | `app.js` | Camera loop, MediaPipe loading, UI, `window.twsens` API |
+| `game.html`, `game.css`, `game.js` | The dodge-the-walls game |
 | `test/pose.test.js` | Node test for the maths and the state machine |
 
 ## Test

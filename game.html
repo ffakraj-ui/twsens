@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>twsens — dodge the walls</title>
+  <link rel="stylesheet" href="game.css?v=1">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="view"></canvas>
+
+    <div class="hud">
+      <div class="top">
+        <span id="wallCount">WALL 0 OF 20</span>
+        <span id="hits">HITS 0</span>
+      </div>
+      <div id="dots" class="dots"></div>
+      <div id="banner" class="banner"></div>
+      <div id="hint" class="hint"></div>
+      <div id="msg" class="msg"></div>
+    </div>
+
+    <div id="flash" class="flash"></div>
+
+    <div id="camWrap" class="cam" hidden>
+      <video id="video" playsinline muted></video>
+      <div class="lean">
+        <div class="lean-mid"></div>
+        <div id="leanDot" class="lean-dot"></div>
+      </div>
+      <div id="duckDot" class="duck-dot">DUCK</div>
+    </div>
+
+    <div id="startScreen" class="screen">
+      <h1>DODGE WITH YOUR <em>REAL HEAD</em></h1>
+      <p class="lead">Lean left, lean right, duck. 20 walls.</p>
+      <ul class="how">
+        <li><b>Left / right gap</b> — lean your head that side</li>
+        <li><b>Bottom gap</b> — duck down</li>
+        <li><b>Centre gap</b> — stay straight</li>
+      </ul>
+      <button id="startBtn">Start game</button>
+      <p class="note" id="loadNote">Camera permission maangega. Video phone/laptop se bahar nahi jaata.</p>
+    </div>
+
+    <div id="resultScreen" class="screen" hidden>
+      <h2 id="resultTitle">GAME OVER</h2>
+      <p id="resultText" class="lead"></p>
+      <button id="againBtn">Play again</button>
+    </div>
+
+    <div id="stamp" class="stamp"></div>
+  </div>
+
+  <script src="pose.js?v=3"></script>
+  <script src="game.js?v=1"></script>
+</body>
+</html>
