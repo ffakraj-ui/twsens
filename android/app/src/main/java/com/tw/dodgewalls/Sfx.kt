@@ -20,6 +20,9 @@ class Sfx {
     private val rate = 22050
     private val handler = Handler(Looper.getMainLooper())
 
+    /** master switch (home screen SOUND toggle) */
+    var enabled = true
+
     /** simple tone with an exponential slide, soft attack and decay */
     private fun tone(
         freq: Double,
@@ -75,6 +78,7 @@ class Sfx {
     }
 
     private fun play(buf: ShortArray) {
+        if (!enabled) return
         try {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -130,7 +134,7 @@ class Sfx {
     private val musicLock = Any()
 
     private fun musicLoop(): ShortArray {
-        val n = (rate * 4.0).toInt()      // 4 s = 8 beats at 120 bpm
+        val n = (rate * 8.0).toInt()      // 8 s = 16 beats at 120 bpm
         val out = FloatArray(n)
 
         fun putTone(startSec: Double, dur: Double, freq: Double, vol: Double, slideTo: Double, saw: Boolean) {
@@ -159,15 +163,32 @@ class Sfx {
         }
 
         // kick on every beat
-        for (b in 0 until 8) putTone(b * 0.5, 0.18, 130.0, 0.5, 45.0, false)
+        for (b in 0 until 16) putTone(b * 0.5, 0.18, 130.0, 0.5, 45.0, false)
+        // snare on beats 2 and 4
+        for (b in 0 until 16) if (b % 4 == 1 || b % 4 == 3) putNoise(b * 0.5, 0.1, 0.16)
         // hats on the off beats
-        for (b in 0 until 16) putNoise(b * 0.25 + 0.125, 0.04, 0.1)
-        // bass line (A minor)
-        val bass = doubleArrayOf(110.0, 110.0, 130.81, 110.0, 164.81, 146.83, 130.81, 164.81)
-        for (b in 0 until 8) putTone(b * 0.5, 0.42, bass[b], 0.15, bass[b], true)
+        for (b in 0 until 32) putNoise(b * 0.25 + 0.125, 0.04, 0.09)
+        // bass line (A minor) - second half lifts to F/G
+        val bassA = doubleArrayOf(110.0, 110.0, 130.81, 110.0, 164.81, 146.83, 130.81, 164.81)
+        val bassB = doubleArrayOf(87.31, 87.31, 98.0, 87.31, 130.81, 146.83, 164.81, 130.81)
+        for (b in 0 until 16) {
+            val f = if (b < 8) bassA[b] else bassB[b - 8]
+            putTone(b * 0.5, 0.42, f, 0.15, f, true)
+        }
         // arpeggio on 16th notes
-        val arp = doubleArrayOf(440.0, 523.25, 659.25, 523.25, 440.0, 587.33, 659.25, 880.0)
-        for (i in 0 until 32) putTone(i * 0.125, 0.12, arp[i % arp.size], 0.05, arp[i % arp.size], false)
+        val arpA = doubleArrayOf(440.0, 523.25, 659.25, 523.25, 440.0, 587.33, 659.25, 880.0)
+        val arpB = doubleArrayOf(349.23, 440.0, 523.25, 440.0, 392.0, 493.88, 587.33, 698.46)
+        for (i in 0 until 64) {
+            val f = if (i < 32) arpA[i % 8] else arpB[i % 8]
+            putTone(i * 0.125, 0.12, f, 0.045, f, false)
+        }
+        // soft pad chord (A minor -> F) under everything
+        for (b in 0 until 4) {
+            val base = if (b < 2) 220.0 else 174.61
+            putTone(b * 2.0, 2.0, base, 0.035, base, false)
+            putTone(b * 2.0, 2.0, base * 1.5, 0.03, base * 1.5, false)
+            putTone(b * 2.0, 2.0, base * 2.0, 0.025, base * 2.0, false)
+        }
 
         var peak = 0f
         for (v in out) peak = maxOf(peak, abs(v))
@@ -178,6 +199,7 @@ class Sfx {
     private val bMusic by lazy { musicLoop() }
 
     fun startMusic() {
+        if (!enabled) return
         synchronized(musicLock) {
             if (music != null) return
             try {

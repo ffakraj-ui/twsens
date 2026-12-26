@@ -3,6 +3,9 @@ package com.tw.dodgewalls
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -112,6 +115,20 @@ class GameView(context: Context) : View(context) {
     private var jumpAnim = 0f
     private var jumpVel = 0f
     private var shake = 0f
+    private var hitFlash = 0f
+    private var streak = 0
+    private var newBest = false
+    private var bestHits = -1
+    private var soundOn = true
+
+    private class Particle(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, var max: Float, val col: Int)
+    private val particles = ArrayList<Particle>()
+    private val rnd = java.util.Random()
+
+    private var bgShader: RadialGradient? = null
+    private var floorShader: LinearGradient? = null
+    private var ceilShader: LinearGradient? = null
+    private val prefs = context.getSharedPreferences("dodgewalls", Context.MODE_PRIVATE)
 
     private var levelShown = -1
     private var hintShown = -1
@@ -157,6 +174,13 @@ class GameView(context: Context) : View(context) {
     // ---- sound / haptics ---------------------------------------------------
 
     private val sfx = Sfx()
+
+    init {
+        bestHits = prefs.getInt("best", -1)
+        soundOn = prefs.getBoolean("sound", true)
+        sfx.enabled = soundOn
+    }
+
     private fun sfxPass() { sfx.pass() }
     private fun sfxHit() { sfx.hit() }
     private fun sfxJump() { sfx.jump() }
@@ -177,6 +201,24 @@ class GameView(context: Context) : View(context) {
                 v.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
             }
         } catch (e: Exception) { /* ignore */ }
+    }
+
+    private fun spawnBurst(x: Float, y: Float, col: Int, n: Int) {
+        for (i in 0 until n) {
+            val a = rnd.nextFloat() * 6.28318f
+            val sp = 140f + rnd.nextFloat() * 420f
+            particles.add(
+                Particle(
+                    x, y,
+                    Math.cos(a.toDouble()).toFloat() * sp,
+                    Math.sin(a.toDouble()).toFloat() * sp,
+                    0.35f + rnd.nextFloat() * 0.35f,
+                    0.7f,
+                    col
+                )
+            )
+        }
+        while (particles.size > 140) particles.removeAt(0)
     }
 
     // ---- rules -------------------------------------------------------------
@@ -233,6 +275,10 @@ class GameView(context: Context) : View(context) {
         targetShown = -1
         nearestWall = null
         reverseNow = false
+        streak = 0
+        newBest = false
+        particles.clear()
+        hitFlash = 0f
         introUntil = now + 1600.0
         spawnWall(nextWall++, Z_FAR - 6f)
     }
@@ -250,11 +296,19 @@ class GameView(context: Context) : View(context) {
     private fun judge(w: Wall) {
         if (inGap(w.gap, w.index)) {
             dodged++
+            streak++
             sfxPass()
+            spawnBurst(cx, chh * 0.52f, 0xFF5EEAD4.toInt(), 12)
+            if (streak >= 5 && streak % 5 == 0) {
+                msgText = "STREAK $streak"
+                msgUntil = now + 600.0
+            }
         } else {
             hits++
+            streak = 0
             w.hit = true
             shake = 1f
+            hitFlash = 1f
             sfxHit()
             vibrate()
             msgText = "HIT!"
@@ -265,6 +319,11 @@ class GameView(context: Context) : View(context) {
     private fun endGame() {
         phase = PHASE_OVER
         nearestWall = null
+        newBest = bestHits < 0 || hits < bestHits
+        if (newBest) {
+            bestHits = hits
+            prefs.edit().putInt("best", bestHits).apply()
+        }
         sfxEnd()
     }
 
@@ -437,6 +496,21 @@ class GameView(context: Context) : View(context) {
         cy = chh * 0.46f
         focal = chh * 0.42f
         focalNow = focal
+        bgShader = RadialGradient(
+            cx, cy, chh * 0.8f,
+            intArrayOf(0xFF0B3A28.toInt(), 0xFF04201A.toInt(), 0xFF010805.toInt()),
+            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+        )
+        floorShader = LinearGradient(
+            0f, cy, 0f, chh,
+            intArrayOf(0xFF073524.toInt(), 0xFF0B4A33.toInt()),
+            null, Shader.TileMode.CLAMP
+        )
+        ceilShader = LinearGradient(
+            0f, 0f, 0f, cy,
+            intArrayOf(0xFF010F0A.toInt(), 0xFF04241A.toInt()),
+            null, Shader.TileMode.CLAMP
+        )
     }
 
     override fun onDraw(c: Canvas) {
@@ -466,6 +540,22 @@ class GameView(context: Context) : View(context) {
         camY = sin((t / 1000.0) * 9.0).toFloat() * 0.012f - jumpAnim * 0.5f
 
         if (shake > 0f) shake = max(0f, shake - dt * 3f)
+        if (hitFlash > 0f) hitFlash = max(0f, hitFlash - dt * 2.4f)
+
+        var pi = particles.size - 1
+        while (pi >= 0) {
+            val p = particles[pi]
+            p.life -= dt
+            if (p.life <= 0f) {
+                particles.removeAt(pi)
+            } else {
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.vx *= 0.94f
+                p.vy = p.vy * 0.94f + 420f * dt
+            }
+            pi--
+        }
 
         render(c)
         invalidate()
@@ -508,6 +598,20 @@ class GameView(context: Context) : View(context) {
 
         c.restore()
 
+        // particles (dodge sparks)
+        for (p in particles) {
+            fill.color = p.col
+            fill.alpha = ((p.life / p.max) * 220f).toInt().coerceIn(0, 255)
+            c.drawCircle(p.x, p.y, 3f * dp + 5f * dp * (p.life / p.max), fill)
+        }
+        fill.alpha = 255
+
+        // red vignette when you get hit
+        if (hitFlash > 0.01f) {
+            fill.color = Color.argb((hitFlash * 120f).toInt(), 255, 30, 70)
+            c.drawRect(0f, 0f, cw, chh, fill)
+        }
+
         drawHud(c)
 
         if (phase == PHASE_CALIB) drawCalib(c)
@@ -523,21 +627,21 @@ class GameView(context: Context) : View(context) {
         val r = th[0]; val g2 = th[1]; val b = th[2]
 
         // floor
-        fill.shader = null
-        fill.color = 0xFF04281c.toInt()
+        fill.shader = floorShader
         path.reset()
         path.moveTo(px(-W, nz), py(H, nz)); path.lineTo(px(-W, fz), py(H, fz))
         path.lineTo(px(W, fz), py(H, fz)); path.lineTo(px(W, nz), py(H, nz)); path.close()
         c.drawPath(path, fill)
 
         // ceiling
-        fill.color = 0xFF021710.toInt()
+        fill.shader = ceilShader
         path.reset()
         path.moveTo(px(-W, nz), py(-H, nz)); path.lineTo(px(-W, fz), py(-H, fz))
         path.lineTo(px(W, fz), py(-H, fz)); path.lineTo(px(W, nz), py(-H, nz)); path.close()
         c.drawPath(path, fill)
 
         // side walls (panels)
+        fill.shader = null
         fill.color = 0xFF073c28.toInt()
         for (s in intArrayOf(-1, 1)) {
             path.reset()
@@ -589,12 +693,15 @@ class GameView(context: Context) : View(context) {
         }
         fill.alpha = 255
 
-        // bright neon corner lines
+        // bright neon corner lines with a soft glow
         stroke.color = Color.rgb(r, g2, b)
-        stroke.alpha = 215
-        stroke.strokeWidth = max(1.6f, cw / 260f)
-        for (cx0 in intArrayOf(-1, 1)) for (cy0 in intArrayOf(-1, 1)) {
-            c.drawLine(px(cx0 * W, 0.4f), py(cy0 * H, 0.4f), px(cx0 * W, 40f), py(cy0 * H, 40f), stroke)
+        val base = max(1.6f, cw / 260f)
+        for (pass in 0..2) {
+            stroke.alpha = when (pass) { 0 -> 26; 1 -> 60; else -> 215 }
+            stroke.strokeWidth = when (pass) { 0 -> base * 5f; 1 -> base * 2.5f; else -> base }
+            for (cx0 in intArrayOf(-1, 1)) for (cy0 in intArrayOf(-1, 1)) {
+                c.drawLine(px(cx0 * W, 0.4f), py(cy0 * H, 0.4f), px(cx0 * W, 40f), py(cy0 * H, 40f), stroke)
+            }
         }
         stroke.alpha = 255
     }
@@ -839,6 +946,11 @@ class GameView(context: Context) : View(context) {
             label(c, "Show your face to the camera", cx, chh * 0.66f, 15f, 0xFFFFD23F.toInt())
         }
 
+        // streak chip
+        if (streak >= 3 && phase == PHASE_PLAY) {
+            label(c, "STREAK $streak", cw - 16f * dp, top + 62f * dp, 14f, 0xFFFFD23F.toInt(), Paint.Align.RIGHT)
+        }
+
         // reverse tag
         if (reverseShown) {
             label(c, "REVERSE!  left \u2194 right", cx, chh * 0.70f, 15f, 0xFFFF5D7A.toInt())
@@ -887,37 +999,63 @@ class GameView(context: Context) : View(context) {
     }
 
     private val playBtn = RectF()
+    private val soundBtn = RectF()
 
     private fun drawHome(c: Canvas) {
-        // soft glow behind the title
-        fill.color = 0xFF06251A.toInt()
+        // glowing backdrop
+        fill.shader = bgShader
         c.drawRect(0f, 0f, cw, chh, fill)
+        fill.shader = null
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 24f * sp
         txt.color = Color.WHITE
-        c.drawText("DODGE WITH YOUR", cx, chh * 0.24f, txt)
-        txt.textSize = 52f * sp
+        c.drawText("DODGE WITH YOUR", cx, chh * 0.20f, txt)
+        txt.textSize = 54f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText("REAL HEAD", cx, chh * 0.24f + 56f * sp, txt)
+        c.drawText("REAL HEAD", cx, chh * 0.20f + 58f * sp, txt)
 
         txt.textSize = 15f * sp
         txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.44f, txt)
-        c.drawText("100 walls  -  don't hit them", cx, chh * 0.44f + 22f * sp, txt)
+        c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.42f, txt)
+        c.drawText("100 walls  -  don't hit them", cx, chh * 0.42f + 22f * sp, txt)
 
-        val bw = 220f * dp
-        val bh = 64f * dp
-        playBtn.set(cx - bw / 2f, chh * 0.58f, cx + bw / 2f, chh * 0.58f + bh)
+        if (bestHits >= 0) {
+            txt.textSize = 16f * sp
+            txt.color = 0xFF5EEAD4.toInt()
+            c.drawText("BEST: " + bestHits + " hits", cx, chh * 0.42f + 56f * sp, txt)
+        }
+
+        // pulsing PLAY button
+        val pulse = 1f + 0.035f * sin((now / 1000.0) * 4.0).toFloat()
+        val bw = 220f * dp * pulse
+        val bh = 64f * dp * pulse
+        playBtn.set(cx - bw / 2f, chh * 0.56f - bh / 2f, cx + bw / 2f, chh * 0.56f + bh / 2f)
+
+        stroke.color = 0xFF5EEAD4.toInt()
+        stroke.alpha = 60
+        stroke.strokeWidth = 14f * dp
+        c.drawRoundRect(playBtn, 18f * dp, 18f * dp, stroke)
+        stroke.alpha = 255
+
         fill.color = 0xFF5EEAD4.toInt()
         c.drawRoundRect(playBtn, 18f * dp, 18f * dp, fill)
-        txt.textSize = 26f * sp
+        txt.textSize = 26f * sp * pulse
         txt.color = 0xFF04211C.toInt()
         c.drawText("PLAY", cx, playBtn.centerY() + 9f * sp, txt)
 
+        // sound toggle
+        val sw = 150f * dp
+        soundBtn.set(cx - sw / 2f, chh * 0.70f, cx + sw / 2f, chh * 0.70f + 40f * dp)
+        fill.color = 0x1AFFFFFF
+        c.drawRoundRect(soundBtn, 12f * dp, 12f * dp, fill)
+        txt.textSize = 14f * sp
+        txt.color = if (soundOn) 0xFF5EEAD4.toInt() else 0xFF8B9AAB.toInt()
+        c.drawText(if (soundOn) "SOUND: ON" else "SOUND: OFF", cx, soundBtn.centerY() + 5f * sp, txt)
+
         txt.textSize = 12f * sp
         txt.color = 0xFF6F8F80.toInt()
-        c.drawText("Camera permission chahiye - video phone se bahar nahi jaata", cx, chh * 0.86f, txt)
+        c.drawText("Camera permission chahiye - video phone se bahar nahi jaata", cx, chh * 0.88f, txt)
     }
 
     private fun drawReady(c: Canvas) {
@@ -987,6 +1125,13 @@ class GameView(context: Context) : View(context) {
         txt.color = 0xFFB8D6C8.toInt()
         c.drawText("You dodged $dodged of $TOTAL walls.", cx, chh * 0.26f + 330f * sp, txt)
 
+        txt.textSize = 15f * sp
+        txt.color = if (newBest) 0xFFFFD23F.toInt() else 0xFF9FE8D2.toInt()
+        c.drawText(
+            if (newBest) "NEW BEST!" else "BEST: $bestHits hits",
+            cx, chh * 0.26f + 356f * sp, txt
+        )
+
         txt.textSize = 20f * sp
         txt.color = 0xFF5EEAD4.toInt()
         c.drawText("TAP TO PLAY AGAIN", cx, chh * 0.86f, txt)
@@ -997,6 +1142,13 @@ class GameView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN) {
             if (phase == PHASE_HOME) {
+                if (soundBtn.contains(event.x, event.y)) {
+                    soundOn = !soundOn
+                    sfx.enabled = soundOn
+                    prefs.edit().putBoolean("sound", soundOn).apply()
+                    if (!soundOn) sfx.stopMusic() else sfx.startMusic()
+                    return true
+                }
                 if (playBtn.contains(event.x, event.y)) {
                     sfx.start()
                     sfx.startMusic()
