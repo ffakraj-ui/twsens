@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>twsens — dodge the walls</title>
-  <link rel="stylesheet" href="game.css?v=1">
+  <link rel="stylesheet" href="game.css?v=2">
 </head>
 <body>
   <div id="stage">
@@ -17,7 +17,10 @@
       </div>
       <div id="dots" class="dots"></div>
       <div id="banner" class="banner"></div>
-      <div id="hint" class="hint"></div>
+      <div id="cue" class="cue">
+        <div id="hint" class="hint"></div>
+        <div class="timebar"><div id="timeFill"></div></div>
+      </div>
       <div id="msg" class="msg"></div>
     </div>
 
@@ -54,6 +57,6 @@
   </div>
 
   <script src="pose.js?v=3"></script>
-  <script src="game.js?v=1"></script>
+  <script src="game.js?v=2"></script>
 </body>
 </html>
