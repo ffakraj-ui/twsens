@@ -43,8 +43,8 @@ class GameView(context: Context) : View(context) {
     private val HIT_Z = 1.1f
     private val GONE_Z = 0.3f
     private val RING_STEP = 1.3f
-    private val LEAN_TH = 0.035f
-    private val JUMP_TH = 0.035f
+    private val LEAN_TH = 0.03f
+    private val JUMP_TH = 0.03f
     private val CALIB_MS = 3000.0
     private val COUNTDOWN_S = 3
     private val GAP_MOVE_Z = 5.6f
@@ -945,6 +945,12 @@ class GameView(context: Context) : View(context) {
         if (!faceSeen && phase == PHASE_PLAY) {
             label(c, "Show your face to the camera", cx, chh * 0.66f, 15f, 0xFFFFD23F.toInt())
         }
+
+        // face status dot
+        fill.color = if (faceSeen) 0xFF38FF9A.toInt() else 0xFFFF4D7D.toInt()
+        c.drawCircle(cw - 22f * dp, top + 26f * dp, 4.5f * dp, fill)
+        label(c, if (faceSeen) "FACE" else "NO FACE", cw - 32f * dp, top + 30f * dp, 10f,
+            if (faceSeen) 0xFF38FF9A.toInt() else 0xFFFF4D7D.toInt(), Paint.Align.RIGHT)
 
         // streak chip
         if (streak >= 3 && phase == PHASE_PLAY) {

@@ -3,6 +3,7 @@ package com.tw.dodgewalls
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -21,7 +22,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import java.util.concurrent.Executors
@@ -38,7 +38,8 @@ class MainActivity : ComponentActivity() {
     private var landmarker: FaceLandmarker? = null
     private val executor = Executors.newSingleThreadExecutor()
     private var cameraStarted = false
-    private var reuseBitmap: Bitmap? = null
+    private var reuseBitmap: Bitmap? = null     // padded camera frame
+    private var uprightBitmap: Bitmap? = null   // same frame, rotated upright
     private var lastDetect = 0L
 
     private val permissionLauncher = registerForActivityResult(
@@ -94,7 +95,7 @@ class MainActivity : ComponentActivity() {
                 .build()
             val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
                 .setBaseOptions(base)
-                .setRunningMode(RunningMode.IMAGE)
+                .setRunningMode(RunningMode.VIDEO)
                 .setNumFaces(1)
                 .setMinFaceDetectionConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
@@ -164,11 +165,34 @@ class MainActivity : ComponentActivity() {
             }
             bmp.copyPixelsFromBuffer(plane.buffer)
 
-            val mpImage = BitmapImageBuilder(bmp).build()
-            val opts = ImageProcessingOptions.builder()
-                .setRotationDegrees(image.imageInfo.rotationDegrees)
-                .build()
-            val result = lm.detect(mpImage, opts)
+            // The camera frame comes sideways: rotate it upright ourselves
+            // (same as the web version). MediaPipe's rotation option is skipped
+            // here because it did not rotate the frame for the face detector.
+            val deg = ((image.imageInfo.rotationDegrees % 360) + 360) % 360
+            val frame: Bitmap = if (deg == 0) {
+                bmp
+            } else {
+                val uw = if (deg == 90 || deg == 270) h else paddedWidth
+                val uh = if (deg == 90 || deg == 270) paddedWidth else h
+                var up = uprightBitmap
+                if (up == null || up.width != uw || up.height != uh) {
+                    up = Bitmap.createBitmap(uw, uh, Bitmap.Config.ARGB_8888)
+                    uprightBitmap = up
+                }
+                val cv = Canvas(up)
+                cv.save()
+                when (deg) {
+                    90 -> { cv.translate(h.toFloat(), 0f); cv.rotate(90f) }
+                    180 -> { cv.translate(paddedWidth.toFloat(), h.toFloat()); cv.rotate(180f) }
+                    270 -> { cv.translate(0f, paddedWidth.toFloat()); cv.rotate(270f) }
+                }
+                cv.drawBitmap(bmp, 0f, 0f, null)
+                cv.restore()
+                up
+            }
+
+            val mpImage = BitmapImageBuilder(frame).build()
+            val result = lm.detectForVideo(mpImage, t)
             val faces = result.faceLandmarks()
             if (faces.isNotEmpty() && faces[0].size > 168) {
                 val f = faces[0]
