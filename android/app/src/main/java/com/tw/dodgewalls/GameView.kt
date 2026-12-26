@@ -7,8 +7,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -63,7 +61,7 @@ class GameView(context: Context) : View(context) {
     private val GAP_RIGHT = 2
     private val GAP_JUMP = 3
 
-    private val PHASE_READY = 0
+    private val PHASE_HOME = 0
     private val PHASE_CALIB = 1
     private val PHASE_COUNT = 2
     private val PHASE_PLAY = 3
@@ -91,7 +89,7 @@ class GameView(context: Context) : View(context) {
 
     // ---- state -------------------------------------------------------------
 
-    private var phase = PHASE_READY
+    private var phase = PHASE_HOME
     private val walls = ArrayList<Wall>()
     private var nextWall = 0
     private var hits = 0
@@ -158,23 +156,15 @@ class GameView(context: Context) : View(context) {
 
     // ---- sound / haptics ---------------------------------------------------
 
-    private var tone: ToneGenerator? = null
-
-    private fun tone(kind: Int, ms: Int) {
-        try {
-            if (tone == null) tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
-            tone?.startTone(kind, ms)
-        } catch (e: Exception) { /* sound is optional */ }
-    }
-
-    private fun sfxPass() { tone(ToneGenerator.TONE_PROP_ACK, 70) }
-    private fun sfxHit() { tone(ToneGenerator.TONE_CDMA_LOW_L, 180) }
-    private fun sfxJump() { tone(ToneGenerator.TONE_PROP_BEEP, 90) }
-    private fun sfxMove() { tone(ToneGenerator.TONE_PROP_BEEP2, 120) }
-    private fun sfxLevel() { tone(ToneGenerator.TONE_PROP_BEEP2, 150) }
-    private fun sfxTick() { tone(ToneGenerator.TONE_PROP_BEEP, 60) }
-    private fun sfxGo() { tone(ToneGenerator.TONE_CDMA_HIGH_L, 160) }
-    private fun sfxEnd() { tone(ToneGenerator.TONE_PROP_ACK, 200) }
+    private val sfx = Sfx()
+    private fun sfxPass() { sfx.pass() }
+    private fun sfxHit() { sfx.hit() }
+    private fun sfxJump() { sfx.jump() }
+    private fun sfxMove() { sfx.move() }
+    private fun sfxLevel() { sfx.level() }
+    private fun sfxTick() { sfx.tick() }
+    private fun sfxGo() { sfx.go() }
+    private fun sfxEnd() { sfx.end() }
 
     private fun vibrate() {
         try {
@@ -488,7 +478,7 @@ class GameView(context: Context) : View(context) {
         fill.color = 0xFF03281c.toInt()
         c.drawRect(0f, 0f, cw, chh, fill)
 
-        if (phase == PHASE_READY) { drawReady(c); return }
+        if (phase == PHASE_HOME) { drawHome(c); return }
         if (phase == PHASE_OVER) { drawOver(c); return }
 
         c.save()
@@ -530,6 +520,7 @@ class GameView(context: Context) : View(context) {
         val nz = 0.4f
         val fz = 60f
         val th = THEME_RING[curLevel()]
+        val r = th[0]; val g2 = th[1]; val b = th[2]
 
         // floor
         fill.shader = null
@@ -540,14 +531,14 @@ class GameView(context: Context) : View(context) {
         c.drawPath(path, fill)
 
         // ceiling
-        fill.color = 0xFF031a12.toInt()
+        fill.color = 0xFF021710.toInt()
         path.reset()
         path.moveTo(px(-W, nz), py(-H, nz)); path.lineTo(px(-W, fz), py(-H, fz))
         path.lineTo(px(W, fz), py(-H, fz)); path.lineTo(px(W, nz), py(-H, nz)); path.close()
         c.drawPath(path, fill)
 
-        // side walls
-        fill.color = 0xFF03301f.toInt()
+        // side walls (panels)
+        fill.color = 0xFF073c28.toInt()
         for (s in intArrayOf(-1, 1)) {
             path.reset()
             path.moveTo(px(s * W, nz), py(-H, nz)); path.lineTo(px(s * W, fz), py(-H, fz))
@@ -555,10 +546,10 @@ class GameView(context: Context) : View(context) {
             c.drawPath(path, fill)
         }
 
-        // seams scrolling past with camZ
-        stroke.color = Color.rgb(th[0], th[1], th[2])
-        stroke.alpha = 50
-        stroke.strokeWidth = max(1f, cw / 560f)
+        // panel seams scrolling past with camZ (floor, ceiling, both walls)
+        stroke.color = Color.rgb(r, g2, b)
+        stroke.alpha = 60
+        stroke.strokeWidth = max(1f, cw / 520f)
         val first = ceil(camZ / RING_STEP) * RING_STEP
         var wz = first
         while (wz < camZ + 30f) {
@@ -572,18 +563,36 @@ class GameView(context: Context) : View(context) {
             wz += RING_STEP
         }
 
-        // floor rails + wall mid seams
+        // long seams: floor/ceiling columns + wall rows (3 panels high, like the video)
         for (i in 0..4) {
             val x = -W + (2 * W) * i / 4f
             c.drawLine(px(x, 0.4f), py(H, 0.4f), px(x, 30f), py(H, 30f), stroke)
             c.drawLine(px(x, 0.4f), py(-H, 0.4f), px(x, 30f), py(-H, 30f), stroke)
         }
-        c.drawLine(px(-W, 0.4f), py(0f, 0.4f), px(-W, 30f), py(0f, 30f), stroke)
-        c.drawLine(px(W, 0.4f), py(0f, 0.4f), px(W, 30f), py(0f, 30f), stroke)
+        val wy1 = -H * 0.33f
+        val wy2 = H * 0.33f
+        c.drawLine(px(-W, 0.4f), py(wy1, 0.4f), px(-W, 30f), py(wy1, 30f), stroke)
+        c.drawLine(px(-W, 0.4f), py(wy2, 0.4f), px(-W, 30f), py(wy2, 30f), stroke)
+        c.drawLine(px(W, 0.4f), py(wy1, 0.4f), px(W, 30f), py(wy1, 30f), stroke)
+        c.drawLine(px(W, 0.4f), py(wy2, 0.4f), px(W, 30f), py(wy2, 30f), stroke)
 
-        // neon corner lines
-        stroke.alpha = 190
-        stroke.strokeWidth = max(1.5f, cw / 300f)
+        // ceiling light strips (a small bright bar at every ring)
+        fill.color = 0xFFD8FFE8.toInt()
+        fill.alpha = 150
+        wz = first
+        while (wz < camZ + 24f) {
+            val z = wz - camZ
+            if (z >= 0.6f) {
+                c.drawRect(px(-0.16f, z), py(-H, z), px(0.16f, z), py(-H + 0.05f, z), fill)
+            }
+            wz += RING_STEP
+        }
+        fill.alpha = 255
+
+        // bright neon corner lines
+        stroke.color = Color.rgb(r, g2, b)
+        stroke.alpha = 215
+        stroke.strokeWidth = max(1.6f, cw / 260f)
         for (cx0 in intArrayOf(-1, 1)) for (cy0 in intArrayOf(-1, 1)) {
             c.drawLine(px(cx0 * W, 0.4f), py(cy0 * H, 0.4f), px(cx0 * W, 40f), py(cy0 * H, 40f), stroke)
         }
@@ -601,11 +610,11 @@ class GameView(context: Context) : View(context) {
         stroke.alpha = 255
     }
 
-    private fun drawTile(c: Canvas, r: FloatArray, d: Float, hit: Boolean, good: Boolean) {
-        var x = px(r[0], d)
-        var y = py(r[2], d)
-        var w = px(r[1], d) - x
-        var h = py(r[3], d) - y
+    private fun drawTile(c: Canvas, x0: Float, x1: Float, y0: Float, y1: Float, d: Float, hit: Boolean, good: Boolean) {
+        var x = px(x0, d)
+        var y = py(y0, d)
+        var w = px(x1, d) - x
+        var h = py(y1, d) - y
         if (w < 0.5f || h < 0.5f) return
 
         val inset = min(w, h) * 0.03f
@@ -646,12 +655,17 @@ class GameView(context: Context) : View(context) {
         val g = gapRectNow(w)
         val good = (w === nearestWall) && !w.resolved && inGap(w.gap, w.index)
 
-        for (rr in 0..2) for (cc in 0..2) {
-            val t = cellRect(cc, rr)
-            val tcx = (t[0] + t[1]) / 2f
-            val tcy = (t[2] + t[3]) / 2f
-            if (tcx > g[0] && tcx < g[1] && tcy > g[2] && tcy < g[3]) continue
-            drawTile(c, t, d, w.hit, good)
+        for (rr in 0..2) {
+            for (cc in 0..2) {
+                val x0 = -W + cc * CW3
+                val x1 = x0 + CW3
+                val y0 = -H + rr * CH3
+                val y1 = y0 + CH3
+                val tcx = (x0 + x1) / 2f
+                val tcy = (y0 + y1) / 2f
+                if (tcx > g[0] && tcx < g[1] && tcy > g[2] && tcy < g[3]) continue
+                drawTile(c, x0, x1, y0, y1, d, w.hit, good)
+            }
         }
 
         val gx0 = px(g[0], d); val gy0 = py(g[2], d)
@@ -868,6 +882,40 @@ class GameView(context: Context) : View(context) {
         c.drawText(left.toString(), cx, chh * 0.5f, txt)
     }
 
+    private val playBtn = RectF()
+
+    private fun drawHome(c: Canvas) {
+        // soft glow behind the title
+        fill.color = 0xFF06251A.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 24f * sp
+        txt.color = Color.WHITE
+        c.drawText("DODGE WITH YOUR", cx, chh * 0.24f, txt)
+        txt.textSize = 52f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("REAL HEAD", cx, chh * 0.24f + 56f * sp, txt)
+
+        txt.textSize = 15f * sp
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.44f, txt)
+        c.drawText("100 walls  -  don't hit them", cx, chh * 0.44f + 22f * sp, txt)
+
+        val bw = 220f * dp
+        val bh = 64f * dp
+        playBtn.set(cx - bw / 2f, chh * 0.58f, cx + bw / 2f, chh * 0.58f + bh)
+        fill.color = 0xFF5EEAD4.toInt()
+        c.drawRoundRect(playBtn, 18f * dp, 18f * dp, fill)
+        txt.textSize = 26f * sp
+        txt.color = 0xFF04211C.toInt()
+        c.drawText("PLAY", cx, playBtn.centerY() + 9f * sp, txt)
+
+        txt.textSize = 12f * sp
+        txt.color = 0xFF6F8F80.toInt()
+        c.drawText("Camera permission chahiye - video phone se bahar nahi jaata", cx, chh * 0.86f, txt)
+    }
+
     private fun drawReady(c: Canvas) {
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 24f * sp
@@ -944,13 +992,16 @@ class GameView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN) {
-            if (phase == PHASE_READY) {
-                phase = PHASE_CALIB
-                calibStart = 0.0
-                calibSx = 0f
-                calibSy = 0f
-                calibN = 0
-                onStart?.invoke()
+            if (phase == PHASE_HOME) {
+                if (playBtn.contains(event.x, event.y)) {
+                    sfx.start()
+                    phase = PHASE_CALIB
+                    calibStart = 0.0
+                    calibSx = 0f
+                    calibSy = 0f
+                    calibN = 0
+                    onStart?.invoke()
+                }
             } else if (phase == PHASE_OVER) {
                 phase = PHASE_COUNT
                 countdownAt = now

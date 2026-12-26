@@ -3,8 +3,8 @@ package com.tw.dodgewalls
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
@@ -18,8 +18,10 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import java.util.concurrent.Executors
@@ -35,8 +37,8 @@ class MainActivity : ComponentActivity() {
 
     private var landmarker: FaceLandmarker? = null
     private val executor = Executors.newSingleThreadExecutor()
-    private var lastDetect = 0L
     private var cameraStarted = false
+    private var reuseBitmap: Bitmap? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -45,6 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -90,14 +93,29 @@ class MainActivity : ComponentActivity() {
                 .build()
             val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
                 .setBaseOptions(base)
-                .setRunningMode(RunningMode.IMAGE)
+                .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumFaces(1)
-                .setMinFaceDetectionConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
+                .setMinFaceDetectionConfidence(0.4f)
+                .setMinTrackingConfidence(0.4f)
+                .setResultListener { result, _ -> onLandmarks(result) }
+                .setErrorListener { e -> Log.w(TAG, "landmarker error: " + e.message) }
                 .build()
             landmarker = FaceLandmarker.createFromOptions(this, opts)
         } catch (e: Exception) {
             Log.e(TAG, "landmarker load failed", e)
+        }
+    }
+
+    /** Called by MediaPipe on its own thread whenever a frame is done. */
+    private fun onLandmarks(result: com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult) {
+        val faces = result.faceLandmarks()
+        if (faces.isNotEmpty() && faces[0].size > 168) {
+            val f = faces[0]
+            val x = f[1].x()
+            val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
+            runOnUiThread { gameView.onFace(x, y) }
+        } else {
+            runOnUiThread { gameView.onNoFace() }
         }
     }
 
@@ -131,47 +149,34 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    /** One camera frame -> face landmarks -> head position for the game. */
+    /** One camera frame -> MediaPipe (async, tracking) -> head position. */
     private fun analyze(image: ImageProxy) {
-        val now = System.currentTimeMillis()
         val lm = landmarker
-        if (lm == null || now - lastDetect < 45) {
+        if (lm == null) {
             image.close()
             return
         }
-        lastDetect = now
-
         try {
             val plane = image.planes[0]
-            val buffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * image.width
-            val paddedWidth = image.width + rowPadding / pixelStride
+            val w = image.width
+            val h = image.height
+            val rowPadding = rowStride - pixelStride * w
+            val paddedWidth = w + rowPadding / pixelStride
 
-            val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-            padded.copyPixelsFromBuffer(buffer)
-            val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
-
-            val deg = image.imageInfo.rotationDegrees
-            val upright: Bitmap = if (deg != 0) {
-                val m = Matrix()
-                m.postRotate(deg.toFloat())
-                Bitmap.createBitmap(cropped, 0, 0, cropped.width, cropped.height, m, true)
-            } else cropped
-
-            val mpImage = BitmapImageBuilder(upright).build()
-            val result = lm.detect(mpImage)
-            val faces = result.faceLandmarks()
-
-            if (faces.isNotEmpty() && faces[0].size > 168) {
-                val f = faces[0]
-                val x = f[1].x()
-                val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
-                runOnUiThread { gameView.onFace(x, y) }
-            } else {
-                runOnUiThread { gameView.onNoFace() }
+            var bmp = reuseBitmap
+            if (bmp == null || bmp.width != paddedWidth || bmp.height != h) {
+                bmp = Bitmap.createBitmap(paddedWidth, h, Bitmap.Config.ARGB_8888)
+                reuseBitmap = bmp
             }
+            bmp.copyPixelsFromBuffer(plane.buffer)
+
+            val mpImage = BitmapImageBuilder(bmp).build()
+            val opts = ImageProcessingOptions.builder()
+                .setRotationDegrees(image.imageInfo.rotationDegrees)
+                .build()
+            lm.detectAsync(mpImage, opts, SystemClock.uptimeMillis())
         } catch (e: Exception) {
             Log.w(TAG, "analyze failed", e)
         } finally {
