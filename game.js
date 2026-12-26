@@ -1,13 +1,13 @@
 /*
  * game.js — twsens "dodge the walls" game.
- * You run down a neon corridor: 20 red walls come at you and you lean left /
- * right or duck with your real head to get through the gap.
+ * You run down a neon corridor: 20 red walls come at you and you lean left or
+ * right with your real head to get through the gap.
  */
 (function () {
   'use strict';
 
-  var VERSION = '2.0.0';
-  var BUILD = '2026-12-26 11:20 IST';
+  var VERSION = '2.1.0';
+  var BUILD = '2026-12-26 11:45 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -18,21 +18,22 @@
   var TOTAL = 20;            // walls in one run
   var W = 1.18, H = 1.62;    // corridor half width / half height (world units)
   var Z_FAR = 24;            // distance at which a new wall appears
-  var SPACING = 5.2;         // distance between walls
+  var SPACING = 6.0;         // distance between walls
   var HIT_Z = 2.4;           // a wall is judged when it is this far away
   var GONE_Z = 0.55;         // past this it has gone through you
   var RING_STEP = 1.3;       // corridor rings (the "speed" lines)
   var LEAN_TH = 0.035;       // normalised head shift to count as a lean
-  var DUCK_TH = 0.04;        // normalised head drop to count as a duck
   var CALIB_MS = 3000;       // straight-ahead centre, measured after Start
   var COUNTDOWN_S = 3;
   var DETECT_MS = 80;        // head detection ~12 times a second, keeps 60 fps drawing
+  var GAP_MOVE_Z = 8.5;      // level 3: the gap jumps while the wall is still this far
+  var GAP_MOVE_MS = 1100;    // how long the "gap moved" effect lasts
 
   var LEVELS = [
-    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', speed: 3.2 },
-    { name: 'LEVEL 2', sub: 'FASTER!', speed: 4.4 },
-    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', speed: 5.2 },
-    { name: 'FINAL 5', sub: 'SUPER FAST!', speed: 6.6 }
+    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', speed: 2.2 },
+    { name: 'LEVEL 2', sub: 'FASTER!', speed: 2.8 },
+    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', speed: 3.2 },
+    { name: 'FINAL 5', sub: 'SUPER FAST!', speed: 3.8 }
   ];
   function levelOf(index) {
     if (index >= 16) return 3;
@@ -41,8 +42,8 @@
     return 0;
   }
 
-  var HINTS = { left: 'LEAN LEFT', right: 'LEAN RIGHT', center: 'STAY CENTER', duck: 'DUCK' };
-  var ARROWS = { left: '←', right: '→', center: '•', duck: '↓' };
+  var HINTS = { left: 'LEAN LEFT', right: 'LEAN RIGHT', center: 'STAY CENTER' };
+  var ARROWS = { left: '←', right: '→', center: '•' };
 
   // ---- DOM ---------------------------------------------------------------
 
@@ -52,7 +53,7 @@
     wallCount: $('wallCount'), hits: $('hits'), dots: $('dots'),
     banner: $('banner'), cue: $('cue'), hint: $('hint'), timeFill: $('timeFill'),
     msg: $('msg'), flash: $('flash'),
-    camWrap: $('camWrap'), leanDot: $('leanDot'), duckDot: $('duckDot'),
+    camWrap: $('camWrap'), leanDot: $('leanDot'),
     startScreen: $('startScreen'), startBtn: $('startBtn'), loadNote: $('loadNote'),
     resultScreen: $('resultScreen'), resultTitle: $('resultTitle'),
     resultText: $('resultText'), againBtn: $('againBtn'), stamp: $('stamp')
@@ -66,7 +67,6 @@
   var nextWall = 0;
   var hits = 0, dodged = 0;
   var lean = 0;         // -1 left, 0 centre, +1 right
-  var duck = false;
   var headX = 0.5, headY = 0.5;        // raw nose position, 0..1
   var baseX = 0.5, baseY = 0.5;        // calibrated centre
   var sideways = 0;                     // smoothed, + = leaning right
@@ -77,8 +77,9 @@
   var msgUntil = 0;
   var levelShown = -1;
   var hintShown = '';
+  var moveFlashUntil = 0;
   var barShown = -1;
-  var overrideInput = null;             // { lean, duck } — test hook
+  var overrideInput = null;             // { lean } — test hook
 
   var CW = 0, CH = 0, cx = 0, cy = 0, FOCAL = 0;
   var backdrop = document.createElement('canvas');
@@ -144,7 +145,7 @@
 
   function pickGap(index, prevGap) {
     if (index === 1) return 'right';
-    var bag = ['left', 'left', 'right', 'right', 'duck', 'duck', 'center'];
+    var bag = ['left', 'left', 'right', 'right', 'center'];
     var g = bag[Math.floor(Math.random() * bag.length)];
     var guard = 0;
     while (g === prevGap && guard++ < 5) g = bag[Math.floor(Math.random() * bag.length)];
@@ -188,8 +189,7 @@
     var ok;
     if (w.gap === 'left') ok = lean === -1;
     else if (w.gap === 'right') ok = lean === 1;
-    else if (w.gap === 'center') ok = lean === 0 && !duck;
-    else ok = duck;
+    else ok = lean === 0;
 
     if (ok) {
       dodged++;
@@ -204,7 +204,7 @@
   }
 
   function update(dt) {
-    if (overrideInput) { lean = overrideInput.lean; duck = overrideInput.duck; }
+    if (overrideInput) { lean = overrideInput.lean; }
 
     var speed = currentSpeed();
     camZ += speed * dt;
@@ -214,12 +214,16 @@
       var d = w.worldZ - camZ;
 
       // level 3: the gap jumps to another spot at the last moment
-      if (!w.moved && levelOf(w.index) === 2 && d <= 3.4) {
+      if (!w.moved && levelOf(w.index) === 2 && d <= GAP_MOVE_Z) {
         var other;
         do { other = pickGap(w.index + 3, w.gap); } while (other === w.gap);
         w.gap = other;
         w.moved = true;
-        showMsg('GAP MOVED!', 600);
+        w.movedAt = performance.now();
+        moveFlashUntil = w.movedAt + GAP_MOVE_MS;
+        flash('move');
+        shake = Math.max(shake, 0.5);
+        showMsg('GAP MOVED!', GAP_MOVE_MS - 200);
         hintShown = '';   // force the hint text to refresh
       }
 
@@ -279,7 +283,7 @@
       barShown = pct;
       el.timeFill.style.width = pct + '%';
     }
-    var cls = 'cue on' + (gap === 'duck' ? ' duck' : gap === 'center' ? ' center' : '') + (p > 0.72 ? ' now' : '');
+    var cls = 'cue on' + (gap === 'center' ? ' center' : '') + (p > 0.72 ? ' now' : '') + (performance.now() < moveFlashUntil ? ' moved' : '');
     if (el.cue.className !== cls) el.cue.className = cls;
   }
 
@@ -335,7 +339,7 @@
     if (gap === 'left') return { x0: -W, x1: -W + col, y0: -H, y1: H };
     if (gap === 'center') return { x0: -col / 2, x1: col / 2, y0: -H, y1: H };
     if (gap === 'right') return { x0: W - col, x1: W, y0: -H, y1: H };
-    return { x0: -W, x1: W, y0: H * 0.32, y1: H };   // duck: bottom strip
+    return { x0: -W, x1: -W + col, y0: -H, y1: H };   // fallback: left column
   }
 
   function panelRects(g) {
@@ -438,12 +442,26 @@
     // yellow frame around the opening
     var g0 = proj(g.x0, g.y0, d), g1 = proj(g.x1, g.y1, d);
     var lw = Math.max(2, 22 / d);
-    ctx.strokeStyle = 'rgba(255, 210, 63, 0.35)';
-    ctx.lineWidth = lw * 2.4;
-    ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
-    ctx.strokeStyle = '#ffd23f';
-    ctx.lineWidth = lw;
-    ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
+    var movedFor = w.movedAt ? performance.now() - w.movedAt : 1e9;
+    var movedHot = movedFor < GAP_MOVE_MS;
+
+    if (movedHot) {
+      // the gap just jumped: pulsing cyan/white ring so you cannot miss it
+      var pulse = 0.5 + 0.5 * Math.sin(movedFor / 70);
+      ctx.strokeStyle = 'rgba(160, 245, 255, ' + (0.35 + 0.45 * pulse).toFixed(2) + ')';
+      ctx.lineWidth = lw * (2.2 + 2.2 * pulse);
+      ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
+      ctx.strokeStyle = '#eaffff';
+      ctx.lineWidth = lw * 0.8;
+      ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
+    } else {
+      ctx.strokeStyle = 'rgba(255, 210, 63, 0.35)';
+      ctx.lineWidth = lw * 2.4;
+      ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
+      ctx.strokeStyle = '#ffd23f';
+      ctx.lineWidth = lw;
+      ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
+    }
 
     // outer frame
     var o0 = proj(-W, -H, d), o1 = proj(W, H, d);
@@ -497,11 +515,9 @@
 
     if (overrideInput) {
       lean = overrideInput.lean;
-      duck = overrideInput.duck;
       sideways = overrideInput.lean * 0.1;
     } else {
       lean = raw > LEAN_TH ? 1 : (raw < -LEAN_TH ? -1 : 0);
-      duck = dy > DUCK_TH;
       sideways += (raw - sideways) * Math.min(1, dt * 14);
     }
 
@@ -510,7 +526,6 @@
     roll = Math.max(-0.13, Math.min(0.13, sideways * 1.1));
 
     el.leanDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / 0.12)) * 50).toFixed(1) + '%';
-    el.duckDot.className = 'duck-dot' + (duck ? ' on' : '');
   }
 
   // ---- game flow ---------------------------------------------------------
@@ -557,7 +572,7 @@
   function beginCalibration() {
     phase = 'calibrating';
     calib = { t0: 0, sx: 0, sy: 0, n: 0 };
-    lean = 0; duck = false; sideways = 0; camX = 0; roll = 0;
+    lean = 0; sideways = 0; camX = 0; roll = 0;
     el.msg.className = 'msg on';
     el.msg.innerHTML = '<span>Look straight at the camera…<br>centre set ho raha hai</span>';
   }
@@ -658,7 +673,7 @@
   window.twsensGame = {
     get state() {
       return {
-        phase: phase, hits: hits, dodged: dodged, lean: lean, duck: duck,
+        phase: phase, hits: hits, dodged: dodged, lean: lean,
         walls: walls.length, nextWall: nextWall, headX: headX, headY: headY,
         baseX: baseX, baseY: baseY, camZ: camZ
       };

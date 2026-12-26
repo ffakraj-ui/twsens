@@ -94,21 +94,23 @@ subscribe to.
 ## The game — `game.html`
 
 A neon corridor, 20 red walls coming at you. Each wall has one gap: lean left,
-lean right, duck, or stay centre to get through it.
+lean right, or stay centre to get through it.
 
 - **Start game** → camera + 3 s to centre your head → 3-2-1 → walls start.
 - **Level 1** (walls 1–4) normal speed · **Level 2** (5–10) *FASTER!* ·
-  **Level 3** (11–15) *THE GAP MOVES!* — the gap jumps to another spot just
-  before the wall reaches you · **FINAL 5** (16–20) *SUPER FAST!*
+  **Level 3** (11–15) *THE GAP MOVES!* — while the wall is still 8.5 units
+  away the gap jumps to another spot with a cyan flash + pulse · **FINAL 5**
+  (16–20) *SUPER FAST!*
 - HUD: wall counter, hit counter, 20 dots, and a `LEAN LEFT / LEAN RIGHT /
-  DUCK / STAY CENTER` hint for the wall you are about to reach.
+  STAY CENTER` hint for the wall you are about to reach, with a timing bar
+  that fills as the wall gets close (full = the moment of truth).
 - The result screen shows how many of the 20 walls you dodged and how many hit
   you. **Play again** restarts without redoing the 3 s centre.
 
 Head input: the nose tip's position relative to the calibrated centre —
-sideways shift = lean (right/left), downward shift = duck. Thresholds are 4.5%
-of the frame width and 5% of the frame height (`LEAN_TH`, `DUCK_TH` in
-`game.js`).
+sideways shift = lean (right/left), threshold 3.5% of the frame width
+(`LEAN_TH` in `game.js`). Head detection runs ~12 times a second so the
+drawing stays at 60 fps.
 
 ## Files
 

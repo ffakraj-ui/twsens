@@ -85,7 +85,6 @@ body { display: flex; justify-content: center; }
   color: #ffd23f;
   text-shadow: 0 0 22px rgba(255, 210, 63, 0.6), 0 4px 12px rgba(0, 0, 0, 0.9);
 }
-.cue.duck .hint { color: #5eead4; text-shadow: 0 0 22px rgba(94, 234, 212, 0.6), 0 4px 12px rgba(0, 0, 0, 0.9); }
 .cue.center .hint { color: #cfe9ff; text-shadow: 0 0 22px rgba(207, 233, 255, 0.5), 0 4px 12px rgba(0, 0, 0, 0.9); }
 
 .cue.now .hint { animation: pulse 0.28s infinite alternate; }
@@ -105,7 +104,6 @@ body { display: flex; justify-content: center; }
   background: #ffd23f;
   border-radius: 4px;
 }
-.cue.duck #timeFill { background: #5eead4; }
 .cue.center #timeFill { background: #cfe9ff; }
 .cue.now #timeFill { background: #ff5d7a; }
 
@@ -134,6 +132,8 @@ body { display: flex; justify-content: center; }
 }
 .flash.good { background: radial-gradient(circle at 50% 60%, rgba(94, 234, 212, 0.35), transparent 70%); opacity: 1; }
 .flash.bad { background: radial-gradient(circle at 50% 50%, rgba(255, 30, 80, 0.55), rgba(120, 0, 20, 0.75)); opacity: 1; }
+.flash.move { background: radial-gradient(circle at 50% 55%, rgba(170, 245, 255, 0.75), rgba(40, 120, 160, 0.35)); opacity: 1; transition: opacity 0.5s; }
+.cue.moved .hint { color: #eaffff; text-shadow: 0 0 26px rgba(160, 245, 255, 0.9), 0 4px 12px rgba(0, 0, 0, 0.9); }
 
 /* ---------- camera preview ---------- */
 
@@ -169,13 +169,6 @@ body { display: flex; justify-content: center; }
   border-radius: 50%;
   background: #5eead4;
 }
-.duck-dot {
-  margin-top: 4px;
-  text-align: center;
-  font-size: 9px; font-weight: 800; letter-spacing: 0.1em;
-  color: rgba(255, 255, 255, 0.25);
-}
-.duck-dot.on { color: #5eead4; text-shadow: 0 0 8px #5eead4; }
 
 /* ---------- screens ---------- */
 
