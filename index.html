@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>twsens — head direction sensor</title>
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header>
+    <h1>twsens <span>head direction sensor</span></h1>
+    <p>Reads your camera and says where your head is pointing: left, right, up, down or centre.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="video-wrap">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="placeholder" id="placeholder">Camera off — press “Start camera”</div>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="primary">Start camera</button>
+        <button id="calBtn">Set center (calibrate)</button>
+      </div>
+      <div class="status" id="status">Camera off</div>
+      <div class="error" id="error" hidden></div>
+    </section>
+
+    <section class="card">
+      <div class="badge" id="badge" data-dir="CENTER">
+        <span class="arrow" id="arrow">•</span>
+        <span id="dirLabel">CENTER</span>
+      </div>
+
+      <div class="meters">
+        <div class="meter">
+          <label>Yaw</label>
+          <div class="bar"><div class="thumb" id="yawThumb"></div></div>
+          <span class="value" id="yawVal">0.0°</span>
+        </div>
+        <div class="meter">
+          <label>Pitch</label>
+          <div class="bar"><div class="thumb" id="pitchThumb"></div></div>
+          <span class="value" id="pitchVal">0.0°</span>
+        </div>
+        <div class="meter">
+          <label>Roll</label>
+          <div class="bar"></div>
+          <span class="value" id="rollVal">0.0°</span>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">FPS</div><div class="v" id="fps">0</div></div>
+        <div class="stat"><div class="k">Infer ms</div><div class="v" id="infer">0.0</div></div>
+        <div class="stat"><div class="k">Face</div><div class="v" id="faceState">no</div></div>
+      </div>
+
+      <details class="tuning">
+        <summary>Settings</summary>
+
+        <div class="tuning-row">
+          <span>Turn threshold — degrees before a direction counts</span>
+          <input type="range" id="enterDeg" min="6" max="30" step="1" value="14">
+          <span class="out" id="enterOut">14°</span>
+          <span></span>
+        </div>
+
+        <div class="tuning-row">
+          <span>Smoothing — higher reacts faster, lower is steadier</span>
+          <input type="range" id="alpha" min="0.1" max="1" step="0.05" value="0.55">
+          <span class="out" id="alphaOut">0.55</span>
+          <span></span>
+        </div>
+
+        <div class="tuning-row">
+          <span>Stability — how long a new direction must hold</span>
+          <input type="range" id="hold" min="0" max="300" step="10" value="40">
+          <span class="out" id="holdOut">40 ms</span>
+          <span></span>
+        </div>
+
+        <div class="tuning-row">
+          <span>Invert left / right</span>
+          <input type="checkbox" id="invertYaw">
+          <span></span>
+        </div>
+
+        <div class="tuning-row">
+          <span>Invert up / down</span>
+          <input type="checkbox" id="invertPitch">
+          <span></span>
+        </div>
+
+        <div class="tuning-row">
+          <span>Draw face outline on the video</span>
+          <input type="checkbox" id="overlayOn" checked>
+          <span></span>
+        </div>
+      </details>
+
+      <div class="log">
+        <div class="log-title">Direction changes</div>
+        <div id="log"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div id="stamp">twsens v1.0.0</div>
+    <div>For scripts: <code>window.twsens</code> and the <code>headpose</code> window event (see README).</div>
+  </footer>
+
+  <script src="pose.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
