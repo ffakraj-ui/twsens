@@ -4,14 +4,18 @@ A camera tool that watches your head and says where it is pointing:
 **LEFT**, **RIGHT**, **UP**, **DOWN**, **CENTER** (plus the four diagonals).
 
 Everything runs in the browser. No server, no account, no upload — the video
-never leaves your device.
+never leaves your device. No settings to fiddle with.
 
 ## Run it
 
 1. Open `index.html` in Chrome or Edge (double-click works).
 2. Press **Start camera** and allow the camera.
-3. First run downloads the face model (~4 MB) from a CDN, so it needs internet
-   once; after that the browser caches it.
+3. Look straight at the camera for 3 seconds — that pose becomes your CENTER.
+4. Move your head: the label changes to LEFT / RIGHT / UP / DOWN as soon as
+   your head crosses the threshold.
+
+The first run downloads the face model (~4 MB) from a CDN, so it needs internet
+once; after that the browser caches it.
 
 If the camera is blocked when the file is opened directly, serve the folder:
 
@@ -20,19 +24,25 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
+On a phone (Termux): `pkg install python`, then `python -m http.server 8000`
+and open `http://localhost:8000` in Chrome.
+
 ## What it shows
 
 | Field | Meaning |
 |---|---|
-| Big label | Current direction: `LEFT`, `RIGHT`, `UP`, `DOWN`, `CENTER`, `UP-LEFT`, … |
+| Big label | Current direction: `LEFT`, `RIGHT`, `UP`, `DOWN`, `CENTER`, `UP-LEFT`, … (`WAIT` for the 3 seconds while centring) |
 | Yaw | Head turned left (+) / right (−), in degrees |
 | Pitch | Head up (+) / down (−), in degrees |
 | Roll | Tilt of the eye line, display only |
 | FPS / Infer ms | Frames processed per second and time spent per frame |
 | Face | Whether a face is currently detected |
 
-**Set center (calibrate)** makes your current pose the new zero — useful if you
-sit at an angle to the camera.
+## Centre is automatic
+
+After **Start camera** the app watches you for 3 seconds, averages the pose it
+sees, and makes that the zero point. Nothing to press, nothing to reset — if
+you want a new centre, press **Stop camera** and **Start camera** again.
 
 ## How it works
 
@@ -42,29 +52,16 @@ sit at an angle to the camera.
   is compared with the camera axis: `atan2(vx, -vz)`.
 - **Pitch** — the forehead → chin vector: looking up brings the chin closer to
   the camera (smaller z), so `atan2(-dz, |dx,dy|)` grows.
-- **Smoothing** — adaptive exponential moving average: 1° of noise is damped, a
-  large jump is followed in one frame, so a quick head flick is not delayed.
-- **Direction** — per-axis hysteresis: an axis has to cross `enterDeg` (default
-  14°) to claim a direction and has to fall below `exitDeg` (7°) to let go, so
-  the label does not flicker at the threshold.
-- **Stability** — a new direction must hold for `minHoldMs` (default 40 ms)
-  before it is emitted. Set it to 0 for the fastest possible reaction.
+- **Smoothing** — adaptive exponential moving average (weight 0.8): small noise
+  is damped, a big jump is followed in the same frame.
+- **Direction** — per-axis hysteresis: an axis has to cross 12° to claim a
+  direction and has to fall below 6° to let go, so the label does not flicker.
+- **No stability delay** — a new direction is emitted on the very frame the
+  threshold is crossed (minHoldMs = 0).
 
-At 30 fps one frame is 33 ms, so a direction change is reported within a couple
-of frames of the head crossing the threshold. On a typical laptop the model
-takes about 10–30 ms per frame; the FPS and Infer ms readouts show the real
-numbers on your machine.
-
-## Settings (on the page)
-
-| Control | Default | Effect |
-|---|---|---|
-| Turn threshold | 14° | Degrees of yaw/pitch needed before a direction counts |
-| Smoothing | 0.55 | Higher reacts faster, lower is steadier |
-| Stability | 40 ms | How long a new direction must hold before it is emitted |
-| Invert left / right | off | Swap LEFT and RIGHT if your camera reads them backwards |
-| Invert up / down | off | Swap UP and DOWN |
-| Draw face outline | on | Face oval and nose dot on the video |
+At 30 fps one frame is 33 ms, so a change is reported within one frame of the
+head crossing the threshold. On a typical laptop the model takes about 10–30 ms
+per frame; the FPS and Infer ms readouts show the real numbers on your machine.
 
 ## Use it from your own script
 
@@ -80,12 +77,12 @@ window.addEventListener('headpose', function (e) {
 });
 
 // live state, read any time
-window.twsens.state;   // { direction, yaw, pitch, roll, face, fps, inferMs, t }
+window.twsens.state;   // { direction, yaw, pitch, roll, face, fps, inferMs, t, calibrating, calibrated }
 
-// change settings from code
-window.twsens.setConfig({ enterDeg: 10, minHoldMs: 0, smoothAlpha: 0.7 });
-window.twsens.calibrate();
-window.twsens.start();   // returns a Promise
+// tuning from code (there is no settings UI)
+window.twsens.setConfig({ enterDeg: 10, smoothAlpha: 0.9, invertYaw: true });
+window.twsens.calibrate();   // make the current pose CENTER
+window.twsens.start();       // returns a Promise
 window.twsens.stop();
 ```
 
@@ -112,6 +109,9 @@ node test/pose.test.js
 
 - Works best in even light, facing the camera, one face in frame.
 - Needs a recent Chrome, Edge, Firefox or Safari (WebGL/WASM).
+- If left/right ever looks swapped on your camera, run
+  `window.twsens.setConfig({ invertYaw: true })` in the browser console
+  (same for `invertPitch`).
 - On a phone the page works too (front camera), but the model is heavier to
   download on mobile data.
 - The first run of the model is slower while it warms up.

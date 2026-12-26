@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>twsens — head direction sensor</title>
-  <link rel="stylesheet" href="style.css?v=1">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <header>
@@ -21,7 +21,6 @@
       </div>
       <div class="controls">
         <button id="startBtn" class="primary">Start camera</button>
-        <button id="calBtn">Set center (calibrate)</button>
       </div>
       <div class="status" id="status">Camera off</div>
       <div class="error" id="error" hidden></div>
@@ -57,49 +56,6 @@
         <div class="stat"><div class="k">Face</div><div class="v" id="faceState">no</div></div>
       </div>
 
-      <details class="tuning">
-        <summary>Settings</summary>
-
-        <div class="tuning-row">
-          <span>Turn threshold — degrees before a direction counts</span>
-          <input type="range" id="enterDeg" min="6" max="30" step="1" value="14">
-          <span class="out" id="enterOut">14°</span>
-          <span></span>
-        </div>
-
-        <div class="tuning-row">
-          <span>Smoothing — higher reacts faster, lower is steadier</span>
-          <input type="range" id="alpha" min="0.1" max="1" step="0.05" value="0.55">
-          <span class="out" id="alphaOut">0.55</span>
-          <span></span>
-        </div>
-
-        <div class="tuning-row">
-          <span>Stability — how long a new direction must hold</span>
-          <input type="range" id="hold" min="0" max="300" step="10" value="40">
-          <span class="out" id="holdOut">40 ms</span>
-          <span></span>
-        </div>
-
-        <div class="tuning-row">
-          <span>Invert left / right</span>
-          <input type="checkbox" id="invertYaw">
-          <span></span>
-        </div>
-
-        <div class="tuning-row">
-          <span>Invert up / down</span>
-          <input type="checkbox" id="invertPitch">
-          <span></span>
-        </div>
-
-        <div class="tuning-row">
-          <span>Draw face outline on the video</span>
-          <input type="checkbox" id="overlayOn" checked>
-          <span></span>
-        </div>
-      </details>
-
       <div class="log">
         <div class="log-title">Direction changes</div>
         <div id="log"></div>
@@ -108,11 +64,11 @@
   </main>
 
   <footer>
-    <div id="stamp">twsens v1.0.0</div>
+    <div id="stamp">twsens v1.1.0</div>
     <div>For scripts: <code>window.twsens</code> and the <code>headpose</code> window event (see README).</div>
   </footer>
 
-  <script src="pose.js?v=1"></script>
-  <script src="app.js?v=1"></script>
+  <script src="pose.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

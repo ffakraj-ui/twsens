@@ -69,10 +69,10 @@
   }
 
   var DEFAULT_CONFIG = {
-    enterDeg: 14,      // |angle| needed to claim a direction
-    exitDeg: 7,        // |angle| below which the direction is released
-    smoothAlpha: 0.55, // EMA weight for a new sample (higher = faster, noisier)
-    minHoldMs: 40,     // a new direction must last this long before it is emitted
+    enterDeg: 12,      // |angle| needed to claim a direction
+    exitDeg: 6,        // |angle| below which the direction is released
+    smoothAlpha: 0.8,  // EMA weight for a new sample (higher = faster, noisier)
+    minHoldMs: 0,      // no waiting: a direction is emitted on the frame it crosses
     invertYaw: false,  // swap LEFT <-> RIGHT
     invertPitch: false // swap UP <-> DOWN
   };
