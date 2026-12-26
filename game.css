@@ -133,7 +133,29 @@ body { display: flex; justify-content: center; }
 .flash.good { background: radial-gradient(circle at 50% 60%, rgba(94, 234, 212, 0.35), transparent 70%); opacity: 1; }
 .flash.bad { background: radial-gradient(circle at 50% 50%, rgba(255, 30, 80, 0.55), rgba(120, 0, 20, 0.75)); opacity: 1; }
 .flash.move { background: radial-gradient(circle at 50% 55%, rgba(170, 245, 255, 0.75), rgba(40, 120, 160, 0.35)); opacity: 1; transition: opacity 0.5s; }
-.cue.moved .hint { color: #eaffff; text-shadow: 0 0 26px rgba(160, 245, 255, 0.9), 0 4px 12px rgba(0, 0, 0, 0.9); }
+.cue.moved .hint {
+  color: #eaffff;
+  text-shadow: 0 0 26px rgba(160, 245, 255, 0.9), 0 4px 12px rgba(0, 0, 0, 0.9);
+  animation: hintFlip 0.35s cubic-bezier(.2, 1.6, .4, 1);
+}
+@keyframes hintFlip {
+  0% { transform: scale(1.45) rotate(-4deg); opacity: 0.2; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+
+/* the big "GAP MOVED!" text */
+.msg .big.boom {
+  display: inline-block;
+  color: #eaffff;
+  text-shadow: 0 0 30px rgba(160, 245, 255, 0.95), 0 0 70px rgba(60, 200, 255, 0.6);
+  animation: boomText 0.55s cubic-bezier(.15, 1.7, .35, 1) both;
+}
+@keyframes boomText {
+  0% { transform: scale(0.25) rotate(-8deg); opacity: 0; letter-spacing: 0.4em; }
+  55% { transform: scale(1.28) rotate(2deg); opacity: 1; letter-spacing: 0.02em; }
+  75% { transform: scale(0.95) rotate(-1deg); }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
 
 /* ---------- camera preview ---------- */
 

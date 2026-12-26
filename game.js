@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.1.0';
-  var BUILD = '2026-12-26 11:45 IST';
+  var VERSION = '2.2.0';
+  var BUILD = '2026-12-26 12:05 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -27,7 +27,9 @@
   var COUNTDOWN_S = 3;
   var DETECT_MS = 80;        // head detection ~12 times a second, keeps 60 fps drawing
   var GAP_MOVE_Z = 8.5;      // level 3: the gap jumps while the wall is still this far
-  var GAP_MOVE_MS = 1100;    // how long the "gap moved" effect lasts
+  var GAP_MOVE_MS = 1200;    // how long the "gap moved" effect lasts
+  var GAP_SLIDE_MS = 420;    // the hole slides from the old spot to the new one
+  var GAP_BURST_MS = 750;    // shockwave rings
 
   var LEVELS = [
     { name: 'LEVEL 1', sub: 'DODGE THE WALLS', speed: 2.2 },
@@ -80,6 +82,7 @@
   var moveFlashUntil = 0;
   var barShown = -1;
   var overrideInput = null;             // { lean } — test hook
+  var paused = false;                    // test hook: freeze the simulation
 
   var CW = 0, CH = 0, cx = 0, cy = 0, FOCAL = 0;
   var backdrop = document.createElement('canvas');
@@ -217,13 +220,14 @@
       if (!w.moved && levelOf(w.index) === 2 && d <= GAP_MOVE_Z) {
         var other;
         do { other = pickGap(w.index + 3, w.gap); } while (other === w.gap);
+        w.prevGap = w.gap;
         w.gap = other;
         w.moved = true;
         w.movedAt = performance.now();
         moveFlashUntil = w.movedAt + GAP_MOVE_MS;
         flash('move');
-        shake = Math.max(shake, 0.5);
-        showMsg('GAP MOVED!', GAP_MOVE_MS - 200);
+        shake = Math.max(shake, 0.55);
+        showMsg('GAP MOVED!', GAP_MOVE_MS - 200, true);
         hintShown = '';   // force the hint text to refresh
       }
 
@@ -316,8 +320,8 @@
     bannerUntil = performance.now() + 1700;
   }
 
-  function showMsg(text, ms) {
-    el.msg.innerHTML = '<span class="big">' + text + '</span>';
+  function showMsg(text, ms, boom) {
+    el.msg.innerHTML = '<span class="big' + (boom ? ' boom' : '') + '">' + text + '</span>';
     el.msg.className = 'msg on';
     msgUntil = performance.now() + (ms || 900);
   }
@@ -332,6 +336,29 @@
   function proj(x, y, z) {
     var s = FOCAL / Math.max(z, 0.05);
     return { x: cx + (x - camX) * s, y: cy + (y - camY) * s, s: s };
+  }
+
+  function easeOutBack(t) {
+    var c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+
+  // The gap as it should be drawn right now: while the move animation runs it
+  // slides from the old column to the new one.
+  function gapRectNow(w) {
+    var to = gapRect(w.gap);
+    if (!w.movedAt || !w.prevGap) return to;
+    var t = Math.min(1, (performance.now() - w.movedAt) / GAP_SLIDE_MS);
+    if (t >= 1) return to;
+    var from = gapRect(w.prevGap);
+    var k = easeOutBack(t);
+    function mix(a, b) { return a + (b - a) * k; }
+    return {
+      x0: Math.max(-W, mix(from.x0, to.x0)),
+      x1: Math.min(W, mix(from.x1, to.x1)),
+      y0: Math.max(-H, mix(from.y0, to.y0)),
+      y1: Math.min(H, mix(from.y1, to.y1))
+    };
   }
 
   function gapRect(gap) {
@@ -435,7 +462,7 @@
   }
 
   function drawWall(w, d) {
-    var g = gapRect(w.gap);
+    var g = gapRectNow(w);
     var panels = panelRects(g);
     for (var i = 0; i < panels.length; i++) drawPanel(panels[i], d, w.hit);
 
@@ -454,6 +481,33 @@
       ctx.strokeStyle = '#eaffff';
       ctx.lineWidth = lw * 0.8;
       ctx.strokeRect(g0.x, g0.y, g1.x - g0.x, g1.y - g0.y);
+
+      // shockwave rings flying out of the new opening
+      if (movedFor < GAP_BURST_MS) {
+        var bcx = (g0.x + g1.x) / 2, bcy = (g0.y + g1.y) / 2;
+        var bw = (g1.x - g0.x) / 2, bh = (g1.y - g0.y) / 2;
+        for (var k = 0; k < 3; k++) {
+          var u = (movedFor / GAP_BURST_MS) - k * 0.16;
+          if (u <= 0 || u >= 1) continue;
+          var f = 1 + u * 0.85;
+          ctx.strokeStyle = 'rgba(190, 250, 255, ' + ((1 - u) * 0.75).toFixed(3) + ')';
+          ctx.lineWidth = lw * (1.6 - u);
+          ctx.strokeRect(bcx - bw * f, bcy - bh * f, bw * 2 * f, bh * 2 * f);
+        }
+
+        // sparks shooting out of the opening
+        var seed = w.index * 97;
+        for (var sp = 0; sp < 10; sp++) {
+          var ang = (seed + sp * 37) % 360 * Math.PI / 180;
+          var dist = movedFor / GAP_BURST_MS;
+          var sx = bcx + Math.cos(ang) * bw * (1 + dist * 1.6);
+          var sy = bcy + Math.sin(ang) * bh * (1 + dist * 1.6);
+          ctx.fillStyle = 'rgba(220, 255, 255, ' + ((1 - dist) * 0.85).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(1.5, lw * (1.3 - dist)), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     } else {
       ctx.strokeStyle = 'rgba(255, 210, 63, 0.35)';
       ctx.lineWidth = lw * 2.4;
@@ -646,7 +700,7 @@
     }
 
     if (phase === 'countdown') feedCountdown(ts);
-    if (phase === 'playing') update(dt);
+    if (phase === 'playing' && !paused) update(dt);
 
     // camera bob while running
     var t = ts / 1000;
@@ -686,6 +740,8 @@
     set override(v) { overrideInput = v; },
     get override() { return overrideInput; },
     tick: function (dt) { if (phase === 'playing') update(dt); },
+    set paused(v) { paused = !!v; },
+    get paused() { return paused; },
     start: startGame
   };
 })();
