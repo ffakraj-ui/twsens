@@ -241,3 +241,32 @@ button:disabled { opacity: 0.5; }
   color: rgba(255, 255, 255, 0.25);
   pointer-events: none;
 }
+
+/* where am I: your head position, always visible */
+.you {
+  position: absolute;
+  top: 72px; left: 0; right: 0;
+  display: flex; align-items: center; justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.you-label { font-size: 10px; font-weight: 800; letter-spacing: 0.1em; color: #7fe7c8; }
+.you-track {
+  position: relative;
+  width: 44%;
+  height: 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.you-mid { position: absolute; left: 50%; top: -3px; width: 1px; height: 16px; background: rgba(255, 255, 255, 0.4); }
+.you-dot {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 18px; height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  background: #5eead4;
+  box-shadow: 0 0 14px #5eead4;
+}
+.you-jump { font-size: 10px; font-weight: 800; letter-spacing: 0.1em; color: rgba(255, 255, 255, 0.25); }
+.you-jump.on { color: #8ef7c4; text-shadow: 0 0 10px #8ef7c4; }

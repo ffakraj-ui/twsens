@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.0.0';
-  var BUILD = '2026-12-26 12:35 IST';
+  var VERSION = '4.0.0';
+  var BUILD = '2026-12-26 13:20 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -19,24 +19,32 @@
   var W = 1.18, H = 1.62;    // corridor half width / half height (world units)
   var Z_FAR = 24;            // distance at which a new wall appears
   var SPACING = 6.0;         // distance between walls
-  var HIT_Z = 2.4;           // a wall is judged when it is this far away
-  var GONE_Z = 0.55;         // past this it has gone through you
+  var HIT_Z = 1.1;           // a wall is judged when it is right at you
+  var GONE_Z = 0.3;          // past this it has gone through you
   var RING_STEP = 1.3;       // corridor rings (the "speed" lines)
   var LEAN_TH = 0.035;       // normalised head shift to count as a lean
   var JUMP_TH = 0.035;       // normalised head lift to count as a jump
   var CALIB_MS = 3000;       // straight-ahead centre, measured after Start
   var COUNTDOWN_S = 3;
-  var DETECT_MS = 80;        // head detection ~12 times a second, keeps 60 fps drawing
+  var DETECT_MS = 45;        // head detection ~22 times a second: fast moves register at once
   var GAP_MOVE_Z = 5.6;      // level 3+: the gap jumps when the wall gets this close
   var GAP_MOVE_MS = 1200;    // how long the "gap moved" effect lasts
   var GAP_SLIDE_MS = 420;    // the hole slides from the old spot to the new one
   var GAP_BURST_MS = 750;    // shockwave rings
 
+  // Speed ramps up smoothly with the wall number, Temple-Run style: a little
+  // faster every wall instead of sudden jumps between levels.
+  var SPEED_START = 2.1, SPEED_END = 3.3;
+  function speedAt(index) {
+    var t = Math.max(0, Math.min(1, (index - 1) / (TOTAL - 1)));
+    return SPEED_START + (SPEED_END - SPEED_START) * Math.pow(t, 1.25);
+  }
+
   var LEVELS = [
-    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', speed: 2.2, gapMoves: false },
-    { name: 'LEVEL 2', sub: 'FASTER!', speed: 2.8, gapMoves: false },
-    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', speed: 3.2, gapMoves: true },
-    { name: 'LEVEL 4', sub: 'SUPER FAST!', speed: 3.8, gapMoves: true }
+    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', gapMoves: false },
+    { name: 'LEVEL 2', sub: 'FASTER!', gapMoves: false },
+    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', gapMoves: true },
+    { name: 'LEVEL 4', sub: 'SUPER FAST!', gapMoves: true }
   ];
   function levelOf(index) {
     if (index >= 61) return 3;
@@ -56,7 +64,7 @@
     wallCount: $('wallCount'), hits: $('hits'), passed: $('passedCount'), progressFill: $('progressFill'),
     banner: $('banner'), cue: $('cue'), hint: $('hint'), timeFill: $('timeFill'),
     msg: $('msg'),
-    camWrap: $('camWrap'), leanDot: $('leanDot'),
+    camWrap: $('camWrap'), leanDot: $('leanDot'), youDot: $('youDot'), youJump: $('youJump'),
     startScreen: $('startScreen'), startBtn: $('startBtn'), loadNote: $('loadNote'),
     resultScreen: $('resultScreen'), resultTitle: $('resultTitle'),
     resultText: $('resultText'), againBtn: $('againBtn'), stamp: $('stamp')
@@ -250,9 +258,9 @@
 
   function currentSpeed() {
     for (var i = 0; i < walls.length; i++) {
-      if (!walls[i].resolved) return LEVELS[levelOf(walls[i].index)].speed;
+      if (!walls[i].resolved) return speedAt(walls[i].index);
     }
-    return LEVELS[3].speed;
+    return SPEED_END;
   }
 
   function judge(w) {
@@ -287,8 +295,8 @@
 
       // level 3+: the gap jumps to another spot when the wall is close
       if (!w.moved && LEVELS[levelOf(w.index)].gapMoves && d <= GAP_MOVE_Z) {
-        var other;
-        do { other = pickGap(w.index + 3, w.gap); } while (other === w.gap);
+        var options = ['left', 'right', 'center', 'jump'].filter(function (g) { return g !== w.gap; });
+        var other = options[Math.floor(Math.random() * options.length)];
         w.prevGap = w.gap;
         w.gap = other;
         w.moved = true;
@@ -418,7 +426,7 @@
     if (gap === 'left') return { x0: -W, x1: -W + col, y0: -H, y1: H };
     if (gap === 'center') return { x0: -col / 2, x1: col / 2, y0: -H, y1: H };
     if (gap === 'right') return { x0: W - col, x1: W, y0: -H, y1: H };
-    if (gap === 'jump') return { x0: -W, x1: W, y0: H * 0.32, y1: H };   // bottom strip: jump over
+    if (gap === 'jump') return { x0: -W, x1: W, y0: -H, y1: -H * 0.38 };   // top strip: jump over
     return { x0: -W, x1: -W + col, y0: -H, y1: H };   // fallback: left column
   }
 
@@ -629,16 +637,18 @@
     } else {
       lean = raw > LEAN_TH ? 1 : (raw < -LEAN_TH ? -1 : 0);
       var wasUp = up;
-      up = lift > JUMP_TH;
+      if (up) up = lift > JUMP_TH * 0.45; else up = lift > JUMP_TH;   // hysteresis, no chatter
       if (up && !wasUp) sfx.jump();
-      sideways += (raw - sideways) * Math.min(1, dt * 14);
+      sideways = raw;   // no smoothing: a fast lean is seen on the very next sample
     }
 
     // camera follows the head: lean right -> camera slides right and rolls
-    camX = Math.max(-0.7, Math.min(0.7, sideways * 3.4));
-    roll = Math.max(-0.13, Math.min(0.13, sideways * 1.1));
+    camX = Math.max(-1.0, Math.min(1.0, sideways * 5.2));
+    roll = Math.max(-0.2, Math.min(0.2, sideways * 1.7));
 
     el.leanDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / 0.12)) * 50).toFixed(1) + '%';
+    el.youDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / LEAN_TH)) * 50).toFixed(1) + '%';
+    el.youJump.className = 'you-jump' + (up ? ' on' : '');
   }
 
   // ---- game flow ---------------------------------------------------------
@@ -769,7 +779,7 @@
 
     // camera bob while running + a lift when you jump
     var t = ts / 1000;
-    jumpLift += ((up ? 0.32 : 0) - jumpLift) * Math.min(1, dt * 12);
+    jumpLift += ((up ? 0.5 : 0) - jumpLift) * Math.min(1, dt * 14);
     camY = Math.sin(t * 9) * 0.012 - jumpLift;
 
     if (shake > 0) shake = Math.max(0, shake - dt * 3);
