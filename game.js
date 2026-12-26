@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '8.0.0';
-  var BUILD = '2026-12-26 16:20 IST';
+  var VERSION = '9.0.0';
+  var BUILD = '2026-12-26 17:00 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -117,6 +117,8 @@
   var moveFlashUntil = 0;
   var barShown = -1;
   var overrideInput = null;             // { lean, up } — test hook
+  var nearestWall = null;                // only this wall shows the green outline
+  var reverseNow = false;                // reverse walls: the camera is inverted
   var jumpAnim = 0, jumpVel = 0;        // spring for the jump camera
   var focalNow = 0;                     // FOCAL with the jump zoom
   var paused = false;                    // test hook: freeze the simulation
@@ -250,7 +252,9 @@
     if (index === 1) return 'right';
     if (index === 2) return 'jump';
     if (index === 3) return 'left';
-    var bag = ['left', 'left', 'right', 'right', 'center', 'jump'];
+    var bag = isReverse(index)
+      ? ['left', 'left', 'right', 'right', 'center']
+      : ['left', 'left', 'right', 'right', 'center', 'jump'];
     var g = bag[Math.floor(Math.random() * bag.length)];
     var guard = 0;
     while (g === prevGap && guard++ < 5) g = bag[Math.floor(Math.random() * bag.length)];
@@ -282,6 +286,8 @@
     levelShown = -1;
     hintShown = '';
     barShown = -1;
+    nearestWall = null;
+    reverseNow = false;
     spawnWall(nextWall++, Z_FAR - 6);
     updateHud();
   }
@@ -358,6 +364,9 @@
     for (var j = 0; j < walls.length; j++) {
       if (!walls[j].resolved) { nearest = walls[j]; break; }
     }
+    nearestWall = nearest;
+    reverseNow = !!nearest && isReverse(nearest.index);
+
     if (nearest) {
       var nd = nearest.worldZ - camZ;
       var lv = levelOf(nearest.index);
@@ -666,7 +675,7 @@
 
   function drawWall(w, d) {
     var g = gapRectNow(w);
-    var good = !w.resolved && inGap(w.gap, w.index);
+    var good = (w === nearestWall) && !w.resolved && inGap(w.gap, w.index);
 
     // 3 x 3 tiles; a tile whose centre is inside the gap is left out
     for (var rr = 0; rr < 3; rr++) {
@@ -803,11 +812,12 @@
     }
 
     // camera follows the head: lean right -> camera slides right and rolls
-    camXTarget = Math.max(-0.82, Math.min(0.82, sideways * 11));
-    roll = Math.max(-0.22, Math.min(0.22, sideways * 1.9));
+    var dir = reverseNow ? -sideways : sideways;   // reverse walls invert the camera
+    camXTarget = Math.max(-0.82, Math.min(0.82, dir * 11));
+    roll = Math.max(-0.22, Math.min(0.22, dir * 1.9));
 
     el.leanDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / 0.12)) * 50).toFixed(1) + '%';
-    el.youDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / LEAN_TH)) * 50).toFixed(1) + '%';
+    el.youDot.style.left = (50 + Math.max(-1, Math.min(1, (reverseNow ? -sideways : sideways) / LEAN_TH)) * 50).toFixed(1) + '%';
     el.youJump.className = 'you-jump' + (up ? ' on' : '');
   }
 
