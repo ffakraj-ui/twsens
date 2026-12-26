@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '9.0.0';
-  var BUILD = '2026-12-26 17:00 IST';
+  var VERSION = '10.0.0';
+  var BUILD = '2026-12-26 17:40 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -42,15 +42,22 @@
     return SPEED_BASE * (1 + gain);
   }
 
-  // the last 5 walls are "reverse" walls: left is right and right is left
+  // the last 5 walls are "reverse" walls: the camera is inverted there
   var REVERSE_FROM = TOTAL - 4;      // walls 96..100
   function isReverse(index) { return index >= REVERSE_FROM; }
+
+  // "SUPER FAST!" band: walls 81..95, each wall randomly 1.5x - 1.7x speed.
+  // It stops before the reverse 5% (96..100), where the normal speed comes back.
+  var SUPER_FAST_FROM = 81;
+  var SUPER_FAST_TO = REVERSE_FROM - 1;   // 95
+  var SUPER_FAST_MIN = 1.5, SUPER_FAST_MAX = 1.7;
+  function isSuperFast(index) { return index >= SUPER_FAST_FROM && index <= SUPER_FAST_TO; }
 
   var LEVELS = [
     { name: 'LEVEL 1', sub: 'DODGE THE WALLS', gapMoves: false, from: 1 },
     { name: 'LEVEL 2', sub: 'FASTER!', gapMoves: false, from: 21 },
     { name: 'LEVEL 3', sub: 'THE GAP MOVES!', gapMoves: true, from: 51 },
-    { name: 'FINAL 20', sub: 'SUPER FAST!', gapMoves: false, from: 81 }
+    { name: 'FINAL 15', sub: 'SUPER FAST!', gapMoves: false, from: 81 }
   ];
   // the gap only moves inside level 3 (walls 51-80 of 100: 30 walls), so it is
   // gone for the last 20% and it is never on together with a reverse wall
@@ -269,7 +276,8 @@
       gap: pickGap(index, prev),
       moved: false,
       resolved: false,
-      hit: false
+      hit: false,
+      mul: isSuperFast(index) ? SUPER_FAST_MIN + Math.random() * (SUPER_FAST_MAX - SUPER_FAST_MIN) : 1
     });
   }
 
@@ -292,7 +300,12 @@
     updateHud();
   }
 
-  function currentSpeed() { return speedNow(); }
+  function currentSpeed() {
+    for (var i = 0; i < walls.length; i++) {
+      if (!walls[i].resolved) return speedNow() * (walls[i].mul || 1);
+    }
+    return speedNow();
+  }
 
   // am I currently in the right spot for this gap?
   function inGap(gap, index) {
