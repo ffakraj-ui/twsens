@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '5.0.0';
-  var BUILD = '2026-12-26 14:05 IST';
+  var VERSION = '6.0.0';
+  var BUILD = '2026-12-26 14:55 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -41,7 +41,7 @@
   }
 
   var LEVELS = [
-    { name: 'DODGE WITH YOUR', sub: 'REAL HEAD', gapMoves: false, from: 1 },
+    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', gapMoves: false, from: 1 },
     { name: 'LEVEL 2', sub: 'FASTER!', gapMoves: false, from: 21 },
     { name: 'LEVEL 3', sub: 'THE GAP MOVES!', gapMoves: true, from: 51 },
     { name: 'FINAL 20', sub: 'SUPER FAST!', gapMoves: true, from: 81 }
@@ -75,6 +75,7 @@
     stage: $('stage'), canvas: $('view'), video: $('video'),
     wallCount: $('wallCount'), hits: $('hits'), passed: $('passedCount'), progressFill: $('progressFill'),
     levelHead: $('levelHead'), lh1: $('lh1'), lh2: $('lh2'), dots: $('dots'),
+    introTitle: $('introTitle'), youTarget: $('youTarget'),
     cue: $('cue'), hint: $('hint'), hintArrow: $('hintArrow'), timeFill: $('timeFill'),
     msg: $('msg'),
     camWrap: $('camWrap'), leanDot: $('leanDot'), youDot: $('youDot'), youJump: $('youJump'),
@@ -96,7 +97,7 @@
   var headX = 0.5, headY = 0.5;        // raw nose position, 0..1
   var baseX = 0.5, baseY = 0.5;        // calibrated centre
   var sideways = 0;                     // smoothed, + = leaning right
-  var camX = 0, camY = 0, roll = 0;     // camera sway
+  var camX = 0, camXTarget = 0, camY = 0, roll = 0;     // camera sway
   var camZ = 0;                         // how far down the corridor we are
   var shake = 0;
   var msgUntil = 0;
@@ -256,7 +257,11 @@
     });
   }
 
+  var introUntil = 0;
+
   function resetGame() {
+    introUntil = performance.now() + 1600;
+    el.introTitle.className = 'intro-title on';
     walls = [];
     nextWall = 1;
     hits = 0;
@@ -291,6 +296,7 @@
       w.hit = true;
       shake = 1;
       sfx.hit();
+      if (navigator.vibrate) { try { navigator.vibrate(70); } catch (e) { /* ignore */ } }
       showMsg('HIT!', 450);
     }
     updateHud();
@@ -345,12 +351,24 @@
       var lv = levelOf(nearest.index);
       if (lv !== levelShown) { levelShown = lv; showBanner(lv); }
       setCue(nearest.gap, nd);
+      setTarget(nearest.gap);
     } else {
       setCue(null, 0);
+      setTarget(null);
     }
 
     // finished?
     if (nextWall > TOTAL && walls.length === 0) endGame();
+  }
+
+  // green dot on the YOU track: where the gap is, so you know where to go
+  var targetShown = '';
+  function setTarget(gap) {
+    if (gap === targetShown) return;
+    targetShown = gap || '';
+    var left = gap === 'left' ? 4 : gap === 'right' ? 96 : 50;
+    el.youTarget.style.left = left + '%';
+    el.youTarget.style.opacity = gap ? '1' : '0';
   }
 
   // ---- cue: hint text + timing bar ---------------------------------------
@@ -461,71 +479,106 @@
     };
   }
 
-  function gapRect(gap) {
-    var col = (2 * W) / 3;
-    if (gap === 'left') return { x0: -W, x1: -W + col, y0: -H, y1: H };
-    if (gap === 'center') return { x0: -col / 2, x1: col / 2, y0: -H, y1: H };
-    if (gap === 'right') return { x0: W - col, x1: W, y0: -H, y1: H };
-    if (gap === 'jump') return { x0: -W, x1: W, y0: -H, y1: -H * 0.38 };   // top strip: jump over
-    return { x0: -W, x1: -W + col, y0: -H, y1: H };   // fallback: left column
+  // The wall is a 3 x 3 grid of tiles. The gap is:
+  //   left / center / right -> that column (3 tiles)
+  //   jump                  -> the top two rows (you lift your head and go over)
+  var CW3 = (2 * W) / 3, CH3 = (2 * H) / 3;
+
+  function cellRect(c, r) {
+    return { x0: -W + c * CW3, x1: -W + (c + 1) * CW3, y0: -H + r * CH3, y1: -H + (r + 1) * CH3 };
   }
 
-  function panelRects(g) {
-    var out = [];
-    if (g.y0 > -H) out.push({ x0: -W, x1: W, y0: -H, y1: g.y0 });
-    if (g.x0 > -W) out.push({ x0: -W, x1: g.x0, y0: -H, y1: H });
-    if (g.x1 < W) out.push({ x0: g.x1, x1: W, y0: -H, y1: H });
-    return out;
+  function gapRect(gap) {
+    if (gap === 'left') return { x0: -W, x1: -W + CW3, y0: -H, y1: H };
+    if (gap === 'center') return { x0: -CW3 / 2, x1: CW3 / 2, y0: -H, y1: H };
+    if (gap === 'right') return { x0: W - CW3, x1: W, y0: -H, y1: H };
+    if (gap === 'jump') return { x0: -W, x1: W, y0: -H, y1: -H + 2 * CH3 };
+    return { x0: -W, x1: -W + CW3, y0: -H, y1: H };   // fallback: left column
   }
+
 
   function drawCorridor() {
     var nz = 0.4, fz = 60;
+    var th = curTheme();
 
+    // floor
     var nl = proj(-W, H, nz), nr = proj(W, H, nz), fl = proj(-W, H, fz), fr = proj(W, H, fz);
-    ctx.fillStyle = '#04281c';
+    var fg = ctx.createLinearGradient(0, cy, 0, CH);
+    fg.addColorStop(0, '#03211a');
+    fg.addColorStop(1, '#073b2a');
+    ctx.fillStyle = fg;
     ctx.beginPath();
     ctx.moveTo(nl.x, nl.y); ctx.lineTo(fl.x, fl.y); ctx.lineTo(fr.x, fr.y); ctx.lineTo(nr.x, nr.y);
     ctx.closePath(); ctx.fill();
 
+    // ceiling
     var cl = proj(-W, -H, nz), cr = proj(W, -H, nz), cfl = proj(-W, -H, fz), cfr = proj(W, -H, fz);
-    ctx.fillStyle = '#031a12';
+    ctx.fillStyle = '#021610';
     ctx.beginPath();
     ctx.moveTo(cl.x, cl.y); ctx.lineTo(cfl.x, cfl.y); ctx.lineTo(cfr.x, cfr.y); ctx.lineTo(cr.x, cr.y);
     ctx.closePath(); ctx.fill();
 
-    ctx.fillStyle = '#03301f';
+    // side walls
     for (var s = -1; s <= 1; s += 2) {
       var a = proj(s * W, -H, nz), b = proj(s * W, H, nz);
       var c = proj(s * W, H, fz), d = proj(s * W, -H, fz);
+      var wg = ctx.createLinearGradient(a.x, 0, c.x, 0);
+      wg.addColorStop(0, '#073a27');
+      wg.addColorStop(1, '#021a12');
+      ctx.fillStyle = wg;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y); ctx.lineTo(d.x, d.y); ctx.lineTo(c.x, c.y); ctx.lineTo(b.x, b.y);
       ctx.closePath(); ctx.fill();
     }
 
-    // floor + ceiling grid lines (they scroll past with camZ)
+    // seams scrolling past with camZ: floor, ceiling and both side walls
     var first = Math.ceil(camZ / RING_STEP) * RING_STEP;
-    ctx.strokeStyle = 'rgba(' + curTheme().ring + ', 0.22)';
-    ctx.lineWidth = Math.max(1, CW / 520);
+    ctx.strokeStyle = 'rgba(' + th.ring + ', 0.20)';
+    ctx.lineWidth = Math.max(1, CW / 560);
     ctx.beginPath();
     for (var wz = first; wz < camZ + 30; wz += RING_STEP) {
       var z = wz - camZ;
       if (z < 0.4) continue;
       var f1 = proj(-W, H, z), f2 = proj(W, H, z);
-      ctx.moveTo(f1.x, f1.y); ctx.lineTo(f2.x, f2.y);
+      ctx.moveTo(f1.x, f1.y); ctx.lineTo(f2.x, f2.y);           // floor
       var c1 = proj(-W, -H, z), c2 = proj(W, -H, z);
-      ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y);
+      ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y);           // ceiling
+      var l1 = proj(-W, -H, z), l2 = proj(-W, H, z);
+      ctx.moveTo(l1.x, l1.y); ctx.lineTo(l2.x, l2.y);           // left wall
+      var r1 = proj(W, -H, z), r2 = proj(W, H, z);
+      ctx.moveTo(r1.x, r1.y); ctx.lineTo(r2.x, r2.y);           // right wall
     }
     ctx.stroke();
 
-    // floor rails
+    // floor rails + ceiling rails (three columns, like the video's tiles)
     ctx.beginPath();
     for (var i = 0; i < 5; i++) {
       var x = -W + (2 * W) * i / 4;
-      var r1 = proj(x, H, 0.4), r2 = proj(x, H, 30);
-      ctx.moveTo(r1.x, r1.y); ctx.lineTo(r2.x, r2.y);
+      var a1 = proj(x, H, 0.4), a2 = proj(x, H, 30);
+      ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y);
+      var b1 = proj(x, -H, 0.4), b2 = proj(x, -H, 30);
+      ctx.moveTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y);
+    }
+    // side wall mid seam
+    var m1 = proj(-W, 0, 0.4), m2 = proj(-W, 0, 30);
+    ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y);
+    var m3 = proj(W, 0, 0.4), m4 = proj(W, 0, 30);
+    ctx.moveTo(m3.x, m3.y); ctx.lineTo(m4.x, m4.y);
+    ctx.stroke();
+
+    // bright corner lines (the neon edges of the corridor)
+    ctx.strokeStyle = 'rgba(' + th.ring + ', 0.75)';
+    ctx.lineWidth = Math.max(1.5, CW / 300);
+    ctx.beginPath();
+    var corners = [[-W, H], [W, H], [-W, -H], [W, -H]];
+    for (var k = 0; k < corners.length; k++) {
+      var p1 = proj(corners[k][0], corners[k][1], 0.4);
+      var p2 = proj(corners[k][0], corners[k][1], 40);
+      ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
     }
     ctx.stroke();
   }
+
 
   function curTheme() { return THEMES[levelShown >= 0 ? levelShown : 0]; }
 
@@ -537,10 +590,14 @@
     ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
   }
 
-  function drawPanel(r, d, hit) {
+  function drawTile(r, d, hit) {
     var a = proj(r.x0, r.y0, d), b = proj(r.x1, r.y1, d);
     var x = a.x, y = a.y, w = b.x - a.x, h = b.y - a.y;
     if (w < 0.5 || h < 0.5) return;
+
+    // small inset so the tiles read as separate blocks
+    var inset = Math.min(w, h) * 0.03;
+    x += inset; y += inset; w -= inset * 2; h -= inset * 2;
 
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
@@ -549,37 +606,54 @@
     ctx.fillRect(x, y, w, h);
 
     ctx.strokeStyle = hit ? 'rgba(255, 90, 120, 0.25)' : 'rgba(255, 110, 150, 0.42)';
-    ctx.lineWidth = Math.max(2, h / 26);
-    var step = Math.max(8, h / 13);
+    ctx.lineWidth = Math.max(2, h / 22);
+    var step = Math.max(8, h / 11);
     ctx.beginPath();
     for (var i = x - h; i < x + w + h; i += step) {
       ctx.moveTo(i, y + h); ctx.lineTo(i + h, y);
     }
     ctx.stroke();
 
-    // tile seams: the wall is a 2 x 3 grid of red tiles (like the video)
-    var midX = proj(0, r.y0, d).x;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.lineWidth = Math.max(1.2, h / 80);
-    ctx.beginPath();
-    if (midX > x && midX < x + w) { ctx.moveTo(midX, y); ctx.lineTo(midX, y + h); }
-    for (var k = 1; k <= 2; k++) {
-      var yy = proj(0, -H + (2 * H) * k / 3, d).y;
-      if (yy > y && yy < y + h) { ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); }
-    }
-    ctx.stroke();
+    // top shine
+    var g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    g.addColorStop(0.45, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
 
     ctx.restore();
 
-    ctx.strokeStyle = hit ? '#ff3d6e' : '#ff6f9c';
-    ctx.lineWidth = Math.max(1.5, h / 55);
-    ctx.strokeRect(x, y, w, h);
+    // white rounded outline, like the video's tiles
+    var rad = Math.min(w, h) * 0.1;
+    ctx.strokeStyle = hit ? '#ff3d6e' : 'rgba(255, 235, 245, 0.85)';
+    ctx.lineWidth = Math.max(1.2, Math.min(w, h) / 40);
+    roundRect(x, y, w, h, rad);
+    ctx.stroke();
+  }
+
+  function roundRect(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
   }
 
   function drawWall(w, d) {
     var g = gapRectNow(w);
-    var panels = panelRects(g);
-    for (var i = 0; i < panels.length; i++) drawPanel(panels[i], d, w.hit);
+
+    // 3 x 3 tiles; a tile whose centre is inside the gap is left out
+    for (var rr = 0; rr < 3; rr++) {
+      for (var cc = 0; cc < 3; cc++) {
+        var t = cellRect(cc, rr);
+        var tcx = (t.x0 + t.x1) / 2, tcy = (t.y0 + t.y1) / 2;
+        if (tcx > g.x0 && tcx < g.x1 && tcy > g.y0 && tcy < g.y1) continue;
+        drawTile(t, d, w.hit);
+      }
+    }
 
     // yellow frame around the opening
     var g0 = proj(g.x0, g.y0, d), g1 = proj(g.x1, g.y1, d);
@@ -673,16 +747,24 @@
 
   // ---- camera / head input ----------------------------------------------
 
+  // a stable point on the face: average of nose tip, between the eyes and chin
+  function facePointY(lm) {
+    return (lm[1].y + lm[168].y + lm[152].y) / 3;
+  }
+
+  var liftSm = 0;
+
   function readHead(lm, dt) {
     var nose = lm[1];
     headX = nose.x;
-    headY = nose.y;
+    headY = facePointY(lm);
 
     var dx = headX - baseX;     // + = image right = player's left
     var dy = headY - baseY;     // + = down
     var raw = -dx;              // + = player leaning right
 
     var lift = baseY - headY;   // + = head raised
+    liftSm += (lift - liftSm) * Math.min(1, dt * 18);
 
     if (overrideInput) {
       lean = overrideInput.lean;
@@ -691,14 +773,14 @@
     } else {
       lean = raw > LEAN_TH ? 1 : (raw < -LEAN_TH ? -1 : 0);
       var wasUp = up;
-      if (up) up = lift > JUMP_TH * 0.45; else up = lift > JUMP_TH;   // hysteresis, no chatter
+      if (up) up = liftSm > JUMP_TH * 0.4; else up = liftSm > JUMP_TH;   // hysteresis, no chatter
       if (up && !wasUp) sfx.jump();
       sideways = raw;   // no smoothing: a fast lean is seen on the very next sample
     }
 
     // camera follows the head: lean right -> camera slides right and rolls
-    camX = Math.max(-1.0, Math.min(1.0, sideways * 5.2));
-    roll = Math.max(-0.2, Math.min(0.2, sideways * 1.7));
+    camXTarget = Math.max(-0.82, Math.min(0.82, sideways * 11));
+    roll = Math.max(-0.22, Math.min(0.22, sideways * 1.9));
 
     el.leanDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / 0.12)) * 50).toFixed(1) + '%';
     el.youDot.style.left = (50 + Math.max(-1, Math.min(1, sideways / LEAN_TH)) * 50).toFixed(1) + '%';
@@ -758,7 +840,7 @@
     var nose = lm[1];
     if (!calib.t0) calib.t0 = now;
     calib.sx += nose.x;
-    calib.sy += nose.y;
+    calib.sy += facePointY(lm);
     calib.n++;
     var left = Math.ceil((CALIB_MS - (now - calib.t0)) / 1000);
     el.msg.innerHTML = '<span class="big">' + Math.max(1, left) + '</span><span>Look straight at the camera…</span>';
@@ -834,11 +916,15 @@
     if (phase === 'countdown') feedCountdown(ts);
     if (phase === 'playing' && !paused) update(dt);
 
+    // camera slides into the gap you are leaning towards
+    camX += (camXTarget - camX) * Math.min(1, dt * 12);
+
     // camera bob while running + a lift when you jump
     var t = ts / 1000;
     jumpLift += ((up ? 0.5 : 0) - jumpLift) * Math.min(1, dt * 14);
     camY = Math.sin(t * 9) * 0.012 - jumpLift;
 
+    if (introUntil && ts > introUntil) { el.introTitle.className = 'intro-title'; introUntil = 0; }
     if (shake > 0) shake = Math.max(0, shake - dt * 3);
     if (msgUntil && ts > msgUntil) { el.msg.className = 'msg'; msgUntil = 0; }
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>twsens — dodge the walls</title>
-  <link rel="stylesheet" href="game.css?v=7">
+  <link rel="stylesheet" href="game.css?v=8">
 </head>
 <body>
   <div id="stage">
@@ -23,9 +23,15 @@
         <span class="you-label">YOU</span>
         <div class="you-track">
           <div class="you-mid"></div>
+          <div id="youTarget" class="you-target"></div>
           <div id="youDot" class="you-dot"></div>
         </div>
         <span id="youJump" class="you-jump">JUMP</span>
+      </div>
+
+      <div id="introTitle" class="intro-title">
+        <div class="it1">DODGE WITH YOUR</div>
+        <div class="it2">REAL HEAD</div>
       </div>
 
       <div id="levelHead" class="level-head">
@@ -81,6 +87,6 @@
   </div>
 
   <script src="pose.js?v=3"></script>
-  <script src="game.js?v=7"></script>
+  <script src="game.js?v=8"></script>
 </body>
 </html>

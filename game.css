@@ -44,9 +44,9 @@ body { display: flex; justify-content: center; }
 }
 .passed {
   position: absolute;
-  top: 50px; left: 0; right: 0;
+  top: 46px; left: 0; right: 0;
   text-align: center;
-  font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
   color: #9fe8d2;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
@@ -226,7 +226,7 @@ button:disabled { opacity: 0.5; }
 /* where am I: your head position, always visible */
 .you {
   position: absolute;
-  top: 72px; left: 0; right: 0;
+  top: 86px; left: 0; right: 0;
   display: flex; align-items: center; justify-content: center;
   gap: 8px;
   pointer-events: none;
@@ -255,13 +255,13 @@ button:disabled { opacity: 0.5; }
 /* ---------- level header (persistent, like the video) ---------- */
 .level-head {
   position: absolute;
-  top: 112px; left: 0; right: 0;
+  top: 114px; left: 0; right: 0;
   text-align: center;
   pointer-events: none;
   text-shadow: 0 4px 18px rgba(0, 0, 0, 0.85);
 }
-.level-head .lh1 { font-size: 22px; font-weight: 800; letter-spacing: 0.06em; color: #fff; }
-.level-head .lh2 { font-size: 34px; font-weight: 900; letter-spacing: 0.02em; line-height: 1.05; }
+.level-head .lh1 { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #fff; opacity: 0.9; }
+.level-head .lh2 { font-size: 21px; font-weight: 900; letter-spacing: 0.04em; line-height: 1.1; }
 .level-head.pop .lh2 { animation: lvlPop 0.6s cubic-bezier(.2, 1.5, .4, 1); }
 @keyframes lvlPop {
   0% { transform: scale(0.7); opacity: 0.2; }
@@ -272,7 +272,7 @@ button:disabled { opacity: 0.5; }
 /* ---------- dots: one per wall in the current level ---------- */
 .dots {
   position: absolute;
-  top: 66px; left: 0; right: 0;
+  top: 64px; left: 0; right: 0;
   display: flex; justify-content: center; flex-wrap: wrap; gap: 4px;
   padding: 0 18px;
 }
@@ -318,3 +318,30 @@ button:disabled { opacity: 0.5; }
 .tier.on#tier0 { border-color: #5eead4; box-shadow: 0 0 18px rgba(94, 234, 212, 0.35); }
 .tier.on#tier1 { border-color: #3ec8ff; box-shadow: 0 0 18px rgba(62, 200, 255, 0.35); }
 .tier.on#tier2 { border-color: #ff4d7d; box-shadow: 0 0 18px rgba(255, 77, 125, 0.35); }
+
+/* the big title only at the very start of a run */
+.intro-title {
+  position: absolute;
+  top: 22%; left: 0; right: 0;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.35s;
+  pointer-events: none;
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.85);
+}
+.intro-title.on { opacity: 1; }
+.intro-title .it1 { font-size: 22px; font-weight: 800; letter-spacing: 0.05em; color: #fff; }
+.intro-title .it2 { font-size: 44px; font-weight: 900; letter-spacing: 0.02em; color: #ffd23f; line-height: 1.05; }
+
+/* where you have to go: the green target dot on the YOU track */
+.you-target {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 14px; height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: #38ff9a;
+  box-shadow: 0 0 14px #38ff9a;
+  opacity: 0.95;
+  transition: left 0.18s ease-out;
+}
