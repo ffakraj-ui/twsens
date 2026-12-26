@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var reuseBitmap: Bitmap? = null     // padded camera frame
     private var uprightBitmap: Bitmap? = null   // same frame, rotated upright
     private var lastDetect = 0L
+    private var lastLoadTry = 0L
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -131,6 +132,7 @@ class MainActivity : ComponentActivity() {
                 )
                 cameraStarted = true
             } catch (e: Exception) {
+                cameraStarted = false
                 Log.e(TAG, "camera start failed", e)
             }
         }, ContextCompat.getMainExecutor(this))
@@ -138,12 +140,17 @@ class MainActivity : ComponentActivity() {
 
     /** One camera frame -> MediaPipe -> head position (synchronous, reliable). */
     private fun analyze(image: ImageProxy) {
+        val t = SystemClock.uptimeMillis()
         val lm = landmarker
         if (lm == null) {
+            // model not ready yet (or a load failed): try again now and then
+            if (t - lastLoadTry > 1500) {
+                lastLoadTry = t
+                loadLandmarker()
+            }
             image.close()
             return
         }
-        val t = SystemClock.uptimeMillis()
         if (t - lastDetect < 25) {   // up to ~40 fps, backpressure drops the rest
             image.close()
             return
@@ -217,6 +224,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         gameView.onResumeGame()
+        if (!cameraStarted) ensureCamera()
     }
 
     override fun onDestroy() {
