@@ -174,9 +174,9 @@ class MainActivity : ComponentActivity() {
                 val f = faces[0]
                 val x = f[1].x()
                 val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
-                post { gameView.onFace(x, y) }
+                runOnUiThread { gameView.onFace(x, y) }
             } else {
-                post { gameView.onNoFace() }
+                runOnUiThread { gameView.onNoFace() }
             }
         } catch (e: Exception) {
             Log.w(TAG, "analyze failed", e)
