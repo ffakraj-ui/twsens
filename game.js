@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.0.0';
-  var BUILD = '2026-12-26 13:20 IST';
+  var VERSION = '5.0.0';
+  var BUILD = '2026-12-26 14:05 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -41,16 +41,28 @@
   }
 
   var LEVELS = [
-    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', gapMoves: false },
-    { name: 'LEVEL 2', sub: 'FASTER!', gapMoves: false },
-    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', gapMoves: true },
-    { name: 'LEVEL 4', sub: 'SUPER FAST!', gapMoves: true }
+    { name: 'DODGE WITH YOUR', sub: 'REAL HEAD', gapMoves: false, from: 1 },
+    { name: 'LEVEL 2', sub: 'FASTER!', gapMoves: false, from: 21 },
+    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', gapMoves: true, from: 51 },
+    { name: 'FINAL 20', sub: 'SUPER FAST!', gapMoves: true, from: 81 }
+  ];
+  // the corridor neon colour changes with the level, like the video
+  var THEMES = [
+    { ring: '80, 255, 170', head: '#8ef7c4' },
+    { ring: '80, 200, 255', head: '#3ec8ff' },
+    { ring: '170, 120, 255', head: '#a78bfa' },
+    { ring: '190, 150, 255', head: '#ffd23f' }
   ];
   function levelOf(index) {
-    if (index >= 61) return 3;
-    if (index >= 31) return 2;
-    if (index >= 11) return 1;
+    if (index >= LEVELS[3].from) return 3;
+    if (index >= LEVELS[2].from) return 2;
+    if (index >= LEVELS[1].from) return 1;
     return 0;
+  }
+  function levelRange(lv) {
+    var from = LEVELS[lv].from;
+    var to = lv < 3 ? LEVELS[lv + 1].from - 1 : TOTAL;
+    return { from: from, to: to };
   }
 
   var HINTS = { left: 'LEAN LEFT', right: 'LEAN RIGHT', center: 'STAY CENTER', jump: 'JUMP' };
@@ -62,11 +74,13 @@
   var el = {
     stage: $('stage'), canvas: $('view'), video: $('video'),
     wallCount: $('wallCount'), hits: $('hits'), passed: $('passedCount'), progressFill: $('progressFill'),
-    banner: $('banner'), cue: $('cue'), hint: $('hint'), timeFill: $('timeFill'),
+    levelHead: $('levelHead'), lh1: $('lh1'), lh2: $('lh2'), dots: $('dots'),
+    cue: $('cue'), hint: $('hint'), hintArrow: $('hintArrow'), timeFill: $('timeFill'),
     msg: $('msg'),
     camWrap: $('camWrap'), leanDot: $('leanDot'), youDot: $('youDot'), youJump: $('youJump'),
     startScreen: $('startScreen'), startBtn: $('startBtn'), loadNote: $('loadNote'),
-    resultScreen: $('resultScreen'), resultTitle: $('resultTitle'),
+    resultScreen: $('resultScreen'), resultHits: $('resultHits'),
+    tier0: $('tier0'), tier1: $('tier1'), tier2: $('tier2'),
     resultText: $('resultText'), againBtn: $('againBtn'), stamp: $('stamp')
   };
   var ctx = el.canvas.getContext('2d');
@@ -85,7 +99,6 @@
   var camX = 0, camY = 0, roll = 0;     // camera sway
   var camZ = 0;                         // how far down the corridor we are
   var shake = 0;
-  var bannerUntil = 0;
   var msgUntil = 0;
   var levelShown = -1;
   var hintShown = '';
@@ -351,10 +364,11 @@
       }
       return;
     }
-    var text = HINTS[gap] + '  ' + ARROWS[gap];
+    var text = HINTS[gap];
     if (text !== hintShown) {
       hintShown = text;
       el.hint.textContent = text;
+      el.hintArrow.textContent = ARROWS[gap];
     }
     // the bar fills up as the wall gets close: full = the moment of truth
     var p = Math.max(0, Math.min(1, (14 - dist) / (14 - HIT_Z)));
@@ -375,14 +389,40 @@
     el.wallCount.textContent = 'WALL ' + Math.min(done + 1, TOTAL) + ' OF ' + TOTAL;
     el.passed.textContent = 'PASSED ' + dodged;
     el.progressFill.style.width = (done / TOTAL * 100).toFixed(1) + '%';
+    updateDots();
   }
 
   function showBanner(lv) {
     var L = LEVELS[lv];
-    el.banner.className = 'banner on lvl' + (lv + 1);
-    el.banner.innerHTML = '<div class="l1">' + L.name + '</div><div class="l2">' + L.sub + '</div>';
-    bannerUntil = performance.now() + 1700;
+    el.lh1.textContent = L.name;
+    el.lh2.textContent = L.sub;
+    el.lh2.style.color = THEMES[lv].head;
+    el.lh2.style.textShadow = '0 0 26px ' + THEMES[lv].head + '88';
+    el.levelHead.className = 'level-head pop';
+    setTimeout(function () { el.levelHead.className = 'level-head'; }, 650);
+    renderDots(lv);
     if (lv > 0) sfx.level();
+  }
+
+  // one dot per wall of the current level, like the video's row of dots
+  function renderDots(lv) {
+    var r = levelRange(lv);
+    el.dots.innerHTML = '';
+    for (var i = r.from; i <= r.to; i++) {
+      var d = document.createElement('div');
+      d.className = 'dot';
+      d.dataset.i = i;
+      el.dots.appendChild(d);
+    }
+  }
+
+  function updateDots() {
+    var done = dodged + hits;
+    var kids = el.dots.children;
+    for (var i = 0; i < kids.length; i++) {
+      var n = Number(kids[i].dataset.i);
+      kids[i].className = 'dot' + (n <= done ? ' done' : '') + (n === done + 1 ? ' now' : '');
+    }
   }
 
   function showMsg(text, ms, boom) {
@@ -464,7 +504,7 @@
 
     // floor + ceiling grid lines (they scroll past with camZ)
     var first = Math.ceil(camZ / RING_STEP) * RING_STEP;
-    ctx.strokeStyle = 'rgba(46, 220, 140, 0.22)';
+    ctx.strokeStyle = 'rgba(' + curTheme().ring + ', 0.22)';
     ctx.lineWidth = Math.max(1, CW / 520);
     ctx.beginPath();
     for (var wz = first; wz < camZ + 30; wz += RING_STEP) {
@@ -487,10 +527,12 @@
     ctx.stroke();
   }
 
+  function curTheme() { return THEMES[levelShown >= 0 ? levelShown : 0]; }
+
   function drawRing(d) {
     var a = proj(-W, -H, d), b = proj(W, H, d);
     var alpha = Math.max(0.06, Math.min(0.75, 1.35 - d / 16));
-    ctx.strokeStyle = 'rgba(70, 255, 170, ' + alpha.toFixed(3) + ')';
+    ctx.strokeStyle = 'rgba(' + curTheme().ring + ', ' + alpha.toFixed(3) + ')';
     ctx.lineWidth = Math.max(1.2, 9 / d);
     ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
   }
@@ -512,6 +554,18 @@
     ctx.beginPath();
     for (var i = x - h; i < x + w + h; i += step) {
       ctx.moveTo(i, y + h); ctx.lineTo(i + h, y);
+    }
+    ctx.stroke();
+
+    // tile seams: the wall is a 2 x 3 grid of red tiles (like the video)
+    var midX = proj(0, r.y0, d).x;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = Math.max(1.2, h / 80);
+    ctx.beginPath();
+    if (midX > x && midX < x + w) { ctx.moveTo(midX, y); ctx.lineTo(midX, y + h); }
+    for (var k = 1; k <= 2; k++) {
+      var yy = proj(0, -H + (2 * H) * k / 3, d).y;
+      if (yy > y && yy < y + h) { ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); }
     }
     ctx.stroke();
 
@@ -736,8 +790,11 @@
   function endGame() {
     phase = 'over';
     setCue(null, 0);
-    el.resultTitle.textContent = hits === 0 ? 'PERFECT!' : 'GAME OVER';
-    el.resultText.textContent = 'You dodged ' + dodged + ' of ' + TOTAL + ' walls — ' + hits + ' hit you.';
+    el.resultHits.textContent = hits;
+    el.tier0.className = 'tier' + (hits === 0 ? ' on' : '');
+    el.tier1.className = 'tier' + (hits >= 1 && hits <= 9 ? ' on' : '');
+    el.tier2.className = 'tier' + (hits >= 10 ? ' on' : '');
+    el.resultText.textContent = 'You dodged ' + dodged + ' of ' + TOTAL + ' walls.';
     el.resultScreen.hidden = false;
     el.msg.className = 'msg';
     sfx.end();
@@ -783,7 +840,6 @@
     camY = Math.sin(t * 9) * 0.012 - jumpLift;
 
     if (shake > 0) shake = Math.max(0, shake - dt * 3);
-    if (bannerUntil && ts > bannerUntil) { el.banner.className = 'banner'; bannerUntil = 0; }
     if (msgUntil && ts > msgUntil) { el.msg.className = 'msg'; msgUntil = 0; }
 
     draw(ts);

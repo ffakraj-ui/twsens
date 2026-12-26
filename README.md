@@ -97,13 +97,16 @@ A neon corridor, 100 red walls coming at you. Each wall has one gap: lean left,
 lean right, stay centre, or lift your head up to jump through the bottom gap.
 
 - **Start game** → camera + 3 s to centre your head → 3-2-1 → walls start.
-- **Level 1** (walls 1–10) normal speed · **Level 2** (11–30) *FASTER!* ·
-  **Level 3** (31–60) *THE GAP MOVES!* — when the wall is 5.6 units away the
-  gap slides to another spot (shockwave + sparks) · **Level 4** (61–100)
-  *SUPER FAST!*
-- HUD: `WALL n OF 100`, `HITS n`, a progress bar, `PASSED n / 100`, and a
-  `LEAN LEFT / LEAN RIGHT / STAY CENTER / JUMP` hint with a timing bar that
-  fills as the wall gets close (full = the moment of truth).
+- **Level 1** (walls 1–20) *DODGE WITH YOUR REAL HEAD* · **Level 2** (21–50)
+  *FASTER!* (cyan corridor) · **Level 3** (51–80) *THE GAP MOVES!* (purple
+  corridor; the gap slides to a random other spot when the wall is 5.6 units
+  away) · **FINAL 20** (81–100) *SUPER FAST!*
+- HUD: `WALL n OF 100`, `HITS n`, a progress bar, `PASSED n / 100`, dots for
+  the walls of the current level, a `YOU` bar showing where your head is, the
+  persistent level title, and a `LEAN LEFT / LEAN RIGHT / STAY CENTER / JUMP`
+  hint with a big arrow and a timing bar (full = the moment of truth).
+- End screen: *HOW MANY WALLS HIT YOU? N / 100* with the three tiers
+  (0 UNTOUCHABLE · 1–9 FAST REFLEXES · 10+ TRY AGAIN).
 - The result screen shows how many of the 20 walls you dodged and how many hit
   you. **Play again** restarts without redoing the 3 s centre.
 

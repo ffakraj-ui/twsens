@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>twsens — dodge the walls</title>
-  <link rel="stylesheet" href="game.css?v=6">
+  <link rel="stylesheet" href="game.css?v=7">
 </head>
 <body>
   <div id="stage">
@@ -17,6 +17,7 @@
       </div>
       <div class="progress"><div id="progressFill"></div></div>
       <div class="passed"><span id="passedCount">PASSED 0</span> / 100</div>
+      <div id="dots" class="dots"></div>
 
       <div class="you">
         <span class="you-label">YOU</span>
@@ -26,11 +27,20 @@
         </div>
         <span id="youJump" class="you-jump">JUMP</span>
       </div>
-      <div id="banner" class="banner"></div>
+
+      <div id="levelHead" class="level-head">
+        <div class="lh1" id="lh1">DODGE WITH YOUR</div>
+        <div class="lh2" id="lh2">REAL HEAD</div>
+      </div>
+
       <div id="cue" class="cue">
-        <div id="hint" class="hint"></div>
+        <div class="cue-row">
+          <div id="hintArrow" class="hint-arrow">→</div>
+          <div id="hint" class="hint"></div>
+        </div>
         <div class="timebar"><div id="timeFill"></div></div>
       </div>
+
       <div id="msg" class="msg"></div>
     </div>
 
@@ -47,7 +57,7 @@
       <p class="lead">Lean left or right, or lift your head to jump. 100 walls.</p>
       <ul class="how">
         <li><b>Left / right gap</b> — lean your head that side</li>
-        <li><b>Bottom gap</b> — lift your head up to jump</li>
+        <li><b>Top gap</b> — lift your head up to jump</li>
         <li><b>Centre gap</b> — stay straight</li>
       </ul>
       <button id="startBtn">Start game</button>
@@ -55,7 +65,14 @@
     </div>
 
     <div id="resultScreen" class="screen" hidden>
-      <h2 id="resultTitle">GAME OVER</h2>
+      <div class="res-q">HOW MANY WALLS</div>
+      <div class="res-q hit">HIT YOU?</div>
+      <div class="res-score"><span id="resultHits">0</span> / 100</div>
+      <div class="tiers">
+        <div class="tier" id="tier0"><b>0</b><span>UNTOUCHABLE</span></div>
+        <div class="tier" id="tier1"><b>1-9</b><span>FAST REFLEXES</span></div>
+        <div class="tier" id="tier2"><b>10+</b><span>TRY AGAIN</span></div>
+      </div>
       <p id="resultText" class="lead"></p>
       <button id="againBtn">Play again</button>
     </div>
@@ -64,6 +81,6 @@
   </div>
 
   <script src="pose.js?v=3"></script>
-  <script src="game.js?v=6"></script>
+  <script src="game.js?v=7"></script>
 </body>
 </html>
