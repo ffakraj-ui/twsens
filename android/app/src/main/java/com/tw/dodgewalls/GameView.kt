@@ -1,0 +1,963 @@
+package com.tw.dodgewalls
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * The whole game drawn on one canvas — same rules and look as the web version
+ * (game.js), but native: 60 fps drawing, no DOM, no WebView.
+ */
+class GameView(context: Context) : View(context) {
+
+    // called when the player taps "Start" / "Play again"
+    var onStart: (() -> Unit)? = null
+
+    // ---- tuning (same numbers as game.js) --------------------------------
+
+    private val TOTAL = 100
+    private val W = 1.18f
+    private val H = 1.62f
+    private val Z_FAR = 24f
+    private val SPACING = 6f
+    private val HIT_Z = 1.1f
+    private val GONE_Z = 0.3f
+    private val RING_STEP = 1.3f
+    private val LEAN_TH = 0.035f
+    private val JUMP_TH = 0.035f
+    private val CALIB_MS = 3000.0
+    private val COUNTDOWN_S = 3
+    private val GAP_MOVE_Z = 5.6f
+    private val GAP_MOVE_MS = 1200.0
+    private val GAP_SLIDE_MS = 420.0
+    private val GAP_BURST_MS = 750.0
+    private val SPEED_BASE = 2.1f
+    private val SPEED_MAX_GAIN = 0.5f
+    private val REVERSE_FROM = TOTAL - 4
+    private val SUPER_FAST_FROM = 81
+    private val SUPER_FAST_TO = REVERSE_FROM - 1
+    private val SUPER_FAST_MIN = 1.5f
+    private val SUPER_FAST_MAX = 1.7f
+
+    private val GAP_LEFT = 0
+    private val GAP_CENTER = 1
+    private val GAP_RIGHT = 2
+    private val GAP_JUMP = 3
+
+    private val PHASE_READY = 0
+    private val PHASE_CALIB = 1
+    private val PHASE_COUNT = 2
+    private val PHASE_PLAY = 3
+    private val PHASE_OVER = 4
+
+    private val LEVEL_NAMES = arrayOf("LEVEL 1", "LEVEL 2", "LEVEL 3", "FINAL 15")
+    private val LEVEL_SUBS = arrayOf("DODGE THE WALLS", "FASTER!", "THE GAP MOVES!", "SUPER FAST!")
+    private val LEVEL_FROM = intArrayOf(1, 21, 51, 81)
+    private val THEME_RING = arrayOf(intArrayOf(80, 255, 170), intArrayOf(80, 200, 255), intArrayOf(170, 120, 255), intArrayOf(190, 150, 255))
+    private val THEME_HEAD = intArrayOf(0xFF8ef7c4.toInt(), 0xFF3ec8ff.toInt(), 0xFFa78bfa.toInt(), 0xFFffd23f.toInt())
+    private val HINT_TEXT = arrayOf("LEAN LEFT", "STAY CENTER", "LEAN RIGHT", "JUMP")
+    private val HINT_ARROW = arrayOf("\u2190", "\u2022", "\u2192", "\u2191")
+
+    private class Wall(
+        val index: Int,
+        var worldZ: Float,
+        var gap: Int,
+        var prevGap: Int = -1,
+        var moved: Boolean = false,
+        var movedAt: Double = 0.0,
+        var resolved: Boolean = false,
+        var hit: Boolean = false,
+        val mul: Float = 1f
+    )
+
+    // ---- state -------------------------------------------------------------
+
+    private var phase = PHASE_READY
+    private val walls = ArrayList<Wall>()
+    private var nextWall = 0
+    private var hits = 0
+    private var dodged = 0
+
+    private var lean = 0
+    private var up = false
+    private var headX = 0.5f
+    private var headY = 0.5f
+    private var baseX = 0.5f
+    private var baseY = 0.5f
+    private var sideways = 0f
+    private var liftSm = 0f
+
+    private var camX = 0f
+    private var camXTarget = 0f
+    private var camY = 0f
+    private var roll = 0f
+    private var camZ = 0f
+    private var jumpAnim = 0f
+    private var jumpVel = 0f
+    private var shake = 0f
+
+    private var levelShown = -1
+    private var hintShown = -1
+    private var targetShown = -1
+    private var reverseShown = false
+    private var nearestWall: Wall? = null
+    private var reverseNow = false
+
+    private var now = 0.0
+    private var lastT = 0.0
+    private var countdownAt = 0.0
+    private var introUntil = 0.0
+    private var msgText = ""
+    private var msgUntil = 0.0
+    private var calibStart = 0.0
+    private var calibSx = 0f
+    private var calibSy = 0f
+    private var calibN = 0
+    private var faceSeen = false
+
+    // ---- view size / projection --------------------------------------------
+
+    private var cw = 0f
+    private var chh = 0f
+    private var cx = 0f
+    private var cy = 0f
+    private var focal = 0f
+    private var focalNow = 0f
+    private val dp = resources.displayMetrics.density
+    private val sp = resources.displayMetrics.scaledDensity
+
+    // ---- paints ------------------------------------------------------------
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    private val path = Path()
+    private val rect = RectF()
+
+    // ---- sound / haptics ---------------------------------------------------
+
+    private var tone: ToneGenerator? = null
+
+    private fun tone(kind: Int, ms: Int) {
+        try {
+            if (tone == null) tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
+            tone?.startTone(kind, ms)
+        } catch (e: Exception) { /* sound is optional */ }
+    }
+
+    private fun sfxPass() { tone(ToneGenerator.TONE_PROP_ACK, 70) }
+    private fun sfxHit() { tone(ToneGenerator.TONE_CDMA_LOW_L, 180) }
+    private fun sfxJump() { tone(ToneGenerator.TONE_PROP_BEEP, 90) }
+    private fun sfxMove() { tone(ToneGenerator.TONE_PROP_BEEP2, 120) }
+    private fun sfxLevel() { tone(ToneGenerator.TONE_PROP_BEEP2, 150) }
+    private fun sfxTick() { tone(ToneGenerator.TONE_PROP_BEEP, 60) }
+    private fun sfxGo() { tone(ToneGenerator.TONE_CDMA_HIGH_L, 160) }
+    private fun sfxEnd() { tone(ToneGenerator.TONE_PROP_ACK, 200) }
+
+    private fun vibrate() {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                v.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        } catch (e: Exception) { /* ignore */ }
+    }
+
+    // ---- rules -------------------------------------------------------------
+
+    private fun isReverse(index: Int) = index >= REVERSE_FROM
+    private fun isSuperFast(index: Int) = index >= SUPER_FAST_FROM && index <= SUPER_FAST_TO
+    private fun levelOf(index: Int) = when {
+        index >= LEVEL_FROM[3] -> 3
+        index >= LEVEL_FROM[2] -> 2
+        index >= LEVEL_FROM[1] -> 1
+        else -> 0
+    }
+    private fun gapMovesAt(index: Int) = levelOf(index) == 2 && !isReverse(index)
+    private fun curLevel() = if (levelShown >= 0) levelShown else 0
+
+    private fun speedNow(): Float {
+        val step = max(1f, TOTAL * 0.05f)
+        val steps = (dodged / step).toInt()
+        val gain = min(SPEED_MAX_GAIN, steps * 0.01f)
+        return SPEED_BASE * (1f + gain)
+    }
+
+    private fun currentSpeed(): Float {
+        for (w in walls) if (!w.resolved) return speedNow() * w.mul
+        return speedNow()
+    }
+
+    private fun pickGap(index: Int, prev: Int): Int {
+        if (index == 1) return GAP_RIGHT
+        if (index == 2) return GAP_JUMP
+        if (index == 3) return GAP_LEFT
+        val bag = if (isReverse(index)) intArrayOf(GAP_LEFT, GAP_LEFT, GAP_RIGHT, GAP_RIGHT, GAP_CENTER)
+        else intArrayOf(GAP_LEFT, GAP_LEFT, GAP_RIGHT, GAP_RIGHT, GAP_CENTER, GAP_JUMP)
+        var g = bag[Random.nextInt(bag.size)]
+        var guard = 0
+        while (g == prev && guard++ < 5) g = bag[Random.nextInt(bag.size)]
+        return g
+    }
+
+    private fun spawnWall(index: Int, dist: Float = Z_FAR) {
+        val prev = if (walls.isNotEmpty()) walls[walls.size - 1].gap else -1
+        val mul = if (isSuperFast(index)) SUPER_FAST_MIN + Random.nextFloat() * (SUPER_FAST_MAX - SUPER_FAST_MIN) else 1f
+        walls.add(Wall(index, camZ + dist, pickGap(index, prev), mul = mul))
+    }
+
+    private fun resetGame() {
+        walls.clear()
+        nextWall = 1
+        hits = 0
+        dodged = 0
+        shake = 0f
+        levelShown = -1
+        hintShown = -1
+        targetShown = -1
+        nearestWall = null
+        reverseNow = false
+        introUntil = now + 1600.0
+        spawnWall(nextWall++, Z_FAR - 6f)
+    }
+
+    private fun inGap(gap: Int, index: Int): Boolean {
+        val l = if (isReverse(index)) -lean else lean
+        return when (gap) {
+            GAP_LEFT -> l == -1
+            GAP_RIGHT -> l == 1
+            GAP_JUMP -> up
+            else -> l == 0 && !up
+        }
+    }
+
+    private fun judge(w: Wall) {
+        if (inGap(w.gap, w.index)) {
+            dodged++
+            sfxPass()
+        } else {
+            hits++
+            w.hit = true
+            shake = 1f
+            sfxHit()
+            vibrate()
+            msgText = "HIT!"
+            msgUntil = now + 450.0
+        }
+    }
+
+    private fun endGame() {
+        phase = PHASE_OVER
+        nearestWall = null
+        sfxEnd()
+    }
+
+    // ---- head input (from MainActivity) ------------------------------------
+
+    fun onFace(x: Float, y: Float) {
+        faceSeen = true
+        if (phase == PHASE_CALIB) {
+            if (calibStart == 0.0) calibStart = now
+            calibSx += x
+            calibSy += y
+            calibN++
+            if (now - calibStart >= CALIB_MS && calibN >= 3) {
+                baseX = calibSx / calibN
+                baseY = calibSy / calibN
+                phase = PHASE_COUNT
+                countdownAt = now
+            }
+        } else if (phase == PHASE_PLAY || phase == PHASE_OVER) {
+            readHead(x, y)
+        }
+    }
+
+    fun onNoFace() {
+        faceSeen = false
+    }
+
+    private fun readHead(hx: Float, hy: Float) {
+        headX = hx
+        headY = hy
+        val dx = headX - baseX
+        val raw = -dx
+        lean = when {
+            raw > LEAN_TH -> 1
+            raw < -LEAN_TH -> -1
+            else -> 0
+        }
+        val lift = baseY - headY
+        liftSm += (lift - liftSm) * 0.5f
+        val wasUp = up
+        up = if (up) liftSm > JUMP_TH * 0.4f else liftSm > JUMP_TH
+        if (up && !wasUp) sfxJump()
+        sideways = raw
+
+        // reverse walls: the camera is inverted
+        val dir = if (reverseNow) -sideways else sideways
+        camXTarget = (dir * 11f).coerceIn(-0.82f, 0.82f)
+        roll = (dir * 1.9f).coerceIn(-0.22f, 0.22f)
+    }
+
+    // ---- update ------------------------------------------------------------
+
+    private fun update(dt: Float) {
+        camZ += currentSpeed() * dt
+
+        for (w in walls) {
+            val d = w.worldZ - camZ
+            if (!w.moved && gapMovesAt(w.index) && d <= GAP_MOVE_Z) {
+                val opts = intArrayOf(GAP_LEFT, GAP_CENTER, GAP_RIGHT, GAP_JUMP).filter { it != w.gap }
+                w.prevGap = w.gap
+                w.gap = opts[Random.nextInt(opts.size)]
+                w.moved = true
+                w.movedAt = now
+                shake = max(shake, 0.35f)
+                sfxMove()
+                hintShown = -1
+            }
+            if (!w.resolved && d <= HIT_Z) {
+                w.resolved = true
+                judge(w)
+            }
+        }
+
+        // walls that went past the camera are gone
+        val it = walls.iterator()
+        while (it.hasNext()) if (it.next().worldZ - camZ <= GONE_Z) it.remove()
+
+        if (nextWall <= TOTAL) {
+            val lastDist = if (walls.isEmpty()) Z_FAR else walls[walls.size - 1].worldZ - camZ
+            if (walls.isEmpty() || lastDist <= Z_FAR - SPACING) spawnWall(nextWall++)
+        }
+
+        var nearest: Wall? = null
+        for (w in walls) if (!w.resolved) { nearest = w; break }
+        nearestWall = nearest
+        reverseNow = nearest != null && isReverse(nearest.index)
+
+        if (nearest != null) {
+            val nd = nearest.worldZ - camZ
+            val lv = levelOf(nearest.index)
+            if (lv != levelShown) {
+                levelShown = lv
+                sfxLevel()
+            }
+            setCue(nearest.gap, nd)
+            if (nearest.gap != targetShown) targetShown = nearest.gap
+            setReverse(isReverse(nearest.index))
+        } else {
+            hintShown = -1
+            targetShown = -1
+            setReverse(false)
+        }
+
+        if (nextWall > TOTAL && walls.isEmpty()) endGame()
+    }
+
+    private fun setReverse(on: Boolean) {
+        if (on == reverseShown) return
+        reverseShown = on
+        if (on) {
+            msgText = "REVERSE!"
+            msgUntil = now + 900.0
+            sfxLevel()
+        }
+    }
+
+    private fun setCue(gap: Int, dist: Float) {
+        if (gap != hintShown) hintShown = gap
+    }
+
+    // ---- projection --------------------------------------------------------
+
+    private fun pz(z: Float) = focalNow / max(z, 0.05f)
+    private fun px(x: Float, z: Float) = cx + (x - camX) * pz(z)
+    private fun py(y: Float, z: Float) = cy + (y - camY) * pz(z)
+
+    private val CW3 = (2 * W) / 3f
+    private val CH3 = (2 * H) / 3f
+
+    private fun gapRect(gap: Int): FloatArray = when (gap) {
+        GAP_LEFT -> floatArrayOf(-W, -W + CW3, -H, H)
+        GAP_CENTER -> floatArrayOf(-CW3 / 2f, CW3 / 2f, -H, H)
+        GAP_RIGHT -> floatArrayOf(W - CW3, W, -H, H)
+        GAP_JUMP -> floatArrayOf(-W, W, -H, -H + 2 * CH3)
+        else -> floatArrayOf(-W, -W + CW3, -H, H)
+    }
+
+    private fun easeOutBack(t: Float): Float {
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        return 1f + c3 * (t - 1f).pow(3) + c1 * (t - 1f).pow(2)
+    }
+
+    private fun gapRectNow(w: Wall): FloatArray {
+        val to = gapRect(w.gap)
+        if (w.movedAt == 0.0 || w.prevGap < 0) return to
+        val t = ((now - w.movedAt) / GAP_SLIDE_MS).toFloat()
+        if (t >= 1f) return to
+        val from = gapRect(w.prevGap)
+        val k = easeOutBack(t)
+        fun mix(a: Float, b: Float) = a + (b - a) * k
+        return floatArrayOf(
+            max(-W, mix(from[0], to[0])),
+            min(W, mix(from[1], to[1])),
+            max(-H, mix(from[2], to[2])),
+            min(H, mix(from[3], to[3]))
+        )
+    }
+
+    private fun cellRect(c: Int, r: Int): FloatArray =
+        floatArrayOf(-W + c * CW3, -W + (c + 1) * CW3, -H + r * CH3, -H + (r + 1) * CH3)
+
+    // ---- drawing -----------------------------------------------------------
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        cw = w.toFloat()
+        chh = h.toFloat()
+        cx = cw / 2f
+        cy = chh * 0.46f
+        focal = chh * 0.42f
+        focalNow = focal
+    }
+
+    override fun onDraw(c: Canvas) {
+        val t = System.nanoTime() / 1_000_000.0
+        val dt = if (lastT == 0.0) 0f else ((t - lastT) / 1000.0).coerceAtMost(0.05).toFloat()
+        lastT = t
+        now = t
+
+        if (phase == PHASE_COUNT) {
+            val left = ceil(COUNTDOWN_S - (t - countdownAt) / 1000.0).toInt()
+            if (left <= 0) {
+                phase = PHASE_PLAY
+                resetGame()
+                levelShown = 0
+                sfxGo()
+            }
+        }
+        if (phase == PHASE_PLAY) update(dt)
+
+        // camera smoothing + bob + jump spring
+        camX += (camXTarget - camX) * min(1f, dt * 12f)
+        val jt = if (up) 1f else 0f
+        jumpVel += ((jt - jumpAnim) * 210f - jumpVel * 20f) * dt
+        jumpAnim += jumpVel * dt
+        if (jumpAnim < -0.15f) { jumpAnim = -0.15f; jumpVel = 0f }
+        focalNow = focal * (1f + 0.05f * jumpAnim)
+        camY = sin((t / 1000.0) * 9.0).toFloat() * 0.012f - jumpAnim * 0.5f
+
+        if (shake > 0f) shake = max(0f, shake - dt * 3f)
+
+        draw(c)
+        invalidate()
+    }
+
+    private fun draw(c: Canvas) {
+        c.drawColor(0xFF02120c.toInt())
+        // backdrop glow
+        fill.shader = null
+        fill.color = 0xFF03281c.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        if (phase == PHASE_READY) { drawReady(c); return }
+        if (phase == PHASE_OVER) { drawOver(c); return }
+
+        c.save()
+        if (shake > 0.01f) {
+            c.translate((Random.nextFloat() - 0.5f) * 22f * shake, (Random.nextFloat() - 0.5f) * 22f * shake)
+        }
+        c.rotate(Math.toDegrees(roll.toDouble()).toFloat(), cx, cy)
+
+        drawCorridor(c)
+
+        // rings and walls together, far to near
+        val items = ArrayList<Pair<Float, Wall?>>()
+        val first = ceil((camZ + 0.45f) / RING_STEP) * RING_STEP
+        var wz = first
+        while (wz < camZ + 34f) {
+            items.add(Pair(wz - camZ, null))
+            wz += RING_STEP
+        }
+        for (w in walls) {
+            val d = w.worldZ - camZ
+            if (d > 0.35f) items.add(Pair(d, w))
+        }
+        items.sortByDescending { it.first }
+        for (it in items) {
+            if (it.second == null) drawRing(c, it.first) else drawWall(c, it.second!!, it.first)
+        }
+
+        c.restore()
+
+        drawHud(c)
+
+        if (phase == PHASE_CALIB) drawCalib(c)
+        if (phase == PHASE_COUNT) drawCountdown(c)
+        if (now < msgUntil) drawMsg(c)
+        if (now < introUntil) drawIntro(c)
+    }
+
+    private fun drawCorridor(c: Canvas) {
+        val nz = 0.4f
+        val fz = 60f
+        val th = THEME_RING[curLevel()]
+
+        // floor
+        fill.shader = null
+        fill.color = 0xFF04281c.toInt()
+        path.reset()
+        path.moveTo(px(-W, nz), py(H, nz)); path.lineTo(px(-W, fz), py(H, fz))
+        path.lineTo(px(W, fz), py(H, fz)); path.lineTo(px(W, nz), py(H, nz)); path.close()
+        c.drawPath(path, fill)
+
+        // ceiling
+        fill.color = 0xFF031a12.toInt()
+        path.reset()
+        path.moveTo(px(-W, nz), py(-H, nz)); path.lineTo(px(-W, fz), py(-H, fz))
+        path.lineTo(px(W, fz), py(-H, fz)); path.lineTo(px(W, nz), py(-H, nz)); path.close()
+        c.drawPath(path, fill)
+
+        // side walls
+        fill.color = 0xFF03301f.toInt()
+        for (s in intArrayOf(-1, 1)) {
+            path.reset()
+            path.moveTo(px(s * W, nz), py(-H, nz)); path.lineTo(px(s * W, fz), py(-H, fz))
+            path.lineTo(px(s * W, fz), py(H, fz)); path.lineTo(px(s * W, nz), py(H, nz)); path.close()
+            c.drawPath(path, fill)
+        }
+
+        // seams scrolling past with camZ
+        stroke.color = Color.rgb(th[0], th[1], th[2])
+        stroke.alpha = 50
+        stroke.strokeWidth = max(1f, cw / 560f)
+        val first = ceil(camZ / RING_STEP) * RING_STEP
+        var wz = first
+        while (wz < camZ + 30f) {
+            val z = wz - camZ
+            if (z >= 0.4f) {
+                c.drawLine(px(-W, z), py(H, z), px(W, z), py(H, z), stroke)
+                c.drawLine(px(-W, z), py(-H, z), px(W, z), py(-H, z), stroke)
+                c.drawLine(px(-W, z), py(-H, z), px(-W, z), py(H, z), stroke)
+                c.drawLine(px(W, z), py(-H, z), px(W, z), py(H, z), stroke)
+            }
+            wz += RING_STEP
+        }
+
+        // floor rails + wall mid seams
+        for (i in 0..4) {
+            val x = -W + (2 * W) * i / 4f
+            c.drawLine(px(x, 0.4f), py(H, 0.4f), px(x, 30f), py(H, 30f), stroke)
+            c.drawLine(px(x, 0.4f), py(-H, 0.4f), px(x, 30f), py(-H, 30f), stroke)
+        }
+        c.drawLine(px(-W, 0.4f), py(0f, 0.4f), px(-W, 30f), py(0f, 30f), stroke)
+        c.drawLine(px(W, 0.4f), py(0f, 0.4f), px(W, 30f), py(0f, 30f), stroke)
+
+        // neon corner lines
+        stroke.alpha = 190
+        stroke.strokeWidth = max(1.5f, cw / 300f)
+        for (cx0 in intArrayOf(-1, 1)) for (cy0 in intArrayOf(-1, 1)) {
+            c.drawLine(px(cx0 * W, 0.4f), py(cy0 * H, 0.4f), px(cx0 * W, 40f), py(cy0 * H, 40f), stroke)
+        }
+        stroke.alpha = 255
+    }
+
+    private fun drawRing(c: Canvas, d: Float) {
+        val th = THEME_RING[curLevel()]
+        val alpha = max(0.06f, min(0.75f, 1.35f - d / 16f))
+        stroke.color = Color.rgb(th[0], th[1], th[2])
+        stroke.alpha = (alpha * 255).toInt()
+        stroke.strokeWidth = max(1.2f, 9f / d)
+        rect.set(px(-W, d), py(-H, d), px(W, d), py(H, d))
+        c.drawRect(rect, stroke)
+        stroke.alpha = 255
+    }
+
+    private fun drawTile(c: Canvas, r: FloatArray, d: Float, hit: Boolean, good: Boolean) {
+        var x = px(r[0], d)
+        var y = py(r[2], d)
+        var w = px(r[1], d) - x
+        var h = py(r[3], d) - y
+        if (w < 0.5f || h < 0.5f) return
+
+        val inset = min(w, h) * 0.03f
+        x += inset; y += inset; w -= inset * 2; h -= inset * 2
+
+        c.save()
+        path.reset(); path.addRect(x, y, x + w, y + h, Path.Direction.CW)
+        c.clipPath(path)
+
+        fill.shader = null
+        fill.color = if (hit) 0xFF5c0a1c.toInt() else 0xFF8d0f2e.toInt()
+        c.drawRect(x, y, x + w, y + h, fill)
+
+        // diagonal stripes
+        stroke.color = if (hit) 0x40ff5a78 else 0x6bff6e96
+        stroke.strokeWidth = max(2f, h / 22f)
+        val step = max(8f, h / 11f)
+        var i = x - h
+        while (i < x + w + h) {
+            c.drawLine(i, y + h, i + h, y, stroke)
+            i += step
+        }
+        c.restore()
+
+        // rounded outline: green when the player is lined up correctly
+        stroke.color = when {
+            hit -> 0xFFFF3D6E.toInt()
+            good -> 0xFF38FF9A.toInt()
+            else -> 0xD9FFEBF5.toInt()
+        }
+        stroke.strokeWidth = max(1.2f, min(w, h) / 40f) * (if (good) 1.5f else 1f)
+        rect.set(x, y, x + w, y + h)
+        c.drawRoundRect(rect, min(w, h) * 0.1f, min(w, h) * 0.1f, stroke)
+        stroke.alpha = 255
+    }
+
+    private fun drawWall(c: Canvas, w: Wall, d: Float) {
+        val g = gapRectNow(w)
+        val good = (w === nearestWall) && !w.resolved && inGap(w.gap, w.index)
+
+        for (rr in 0..2) for (cc in 0..2) {
+            val t = cellRect(cc, rr)
+            val tcx = (t[0] + t[1]) / 2f
+            val tcy = (t[2] + t[3]) / 2f
+            if (tcx > g[0] && tcx < g[1] && tcy > g[2] && tcy < g[3]) continue
+            drawTile(c, t, d, w.hit, good)
+        }
+
+        val gx0 = px(g[0], d); val gy0 = py(g[2], d)
+        val gx1 = px(g[1], d); val gy1 = py(g[3], d)
+        val lw = max(2f, 22f / d)
+        val movedFor = if (w.movedAt > 0.0) now - w.movedAt else 1e9
+        val movedHot = movedFor < GAP_MOVE_MS
+
+        if (movedHot) {
+            val pulse = 0.5f + 0.5f * sin((movedFor / 70.0)).toFloat()
+            stroke.color = 0xFFA0F5FF.toInt()
+            stroke.alpha = ((0.35f + 0.45f * pulse) * 255).toInt()
+            stroke.strokeWidth = lw * (2.2f + 2.2f * pulse)
+            c.drawRect(gx0, gy0, gx1, gy1, stroke)
+            stroke.color = 0xFFEAFFFF.toInt()
+            stroke.alpha = 255
+            stroke.strokeWidth = lw * 0.8f
+            c.drawRect(gx0, gy0, gx1, gy1, stroke)
+
+            if (movedFor < GAP_BURST_MS) {
+                val bcx = (gx0 + gx1) / 2f
+                val bcy = (gy0 + gy1) / 2f
+                val bw = (gx1 - gx0) / 2f
+                val bh = (gy1 - gy0) / 2f
+                for (k in 0..2) {
+                    val u = (movedFor / GAP_BURST_MS).toFloat() - k * 0.16f
+                    if (u <= 0f || u >= 1f) continue
+                    val f = 1f + u * 0.85f
+                    stroke.color = 0xFFBEFAFF.toInt()
+                    stroke.alpha = ((1f - u) * 190).toInt()
+                    stroke.strokeWidth = lw * (1.6f - u)
+                    c.drawRect(bcx - bw * f, bcy - bh * f, bcx + bw * f, bcy + bh * f, stroke)
+                }
+                val seed = w.index * 97
+                val dist = (movedFor / GAP_BURST_MS).toFloat()
+                fill.color = 0xFFDCFFFF.toInt()
+                fill.alpha = ((1f - dist) * 215).toInt()
+                for (sp2 in 0..9) {
+                    val ang = Math.toRadians(((seed + sp2 * 37) % 360).toDouble())
+                    val sx = bcx + Math.cos(ang).toFloat() * bw * (1f + dist * 1.6f)
+                    val sy = bcy + Math.sin(ang).toFloat() * bh * (1f + dist * 1.6f)
+                    c.drawCircle(sx, sy, max(1.5f, lw * (1.3f - dist)), fill)
+                }
+                fill.alpha = 255
+            }
+        } else {
+            val frame = if (good) 0xFF38FF9A.toInt() else 0xFFFFD23F.toInt()
+            stroke.color = frame
+            stroke.alpha = if (good) 110 else 90
+            stroke.strokeWidth = lw * 2.4f
+            c.drawRect(gx0, gy0, gx1, gy1, stroke)
+            stroke.alpha = 255
+            stroke.strokeWidth = lw
+            c.drawRect(gx0, gy0, gx1, gy1, stroke)
+        }
+
+        // outer frame
+        stroke.color = 0x8CFF78A0.toInt()
+        stroke.alpha = 140
+        stroke.strokeWidth = max(1f, 8f / d)
+        c.drawRect(px(-W, d), py(-H, d), px(W, d), py(H, d), stroke)
+        stroke.alpha = 255
+    }
+
+    // ---- HUD ---------------------------------------------------------------
+
+    private fun label(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int, align: Paint.Align = Paint.Align.CENTER) {
+        txt.textSize = size * sp
+        txt.color = color
+        txt.textAlign = align
+        c.drawText(text, x, y, txt)
+    }
+
+    private fun drawHud(c: Canvas) {
+        val top = 22f * dp
+        val pct = (dodged + hits).toFloat() / TOTAL
+
+        // top row
+        label(c, "WALL ${min(dodged + hits + 1, TOTAL)} OF $TOTAL", 16f * dp, top, 13f, 0xFFE6FFF4.toInt(), Paint.Align.LEFT)
+        label(c, "HITS $hits", cw - 16f * dp, top, 13f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
+
+        // progress bar
+        val barY = top + 10f * dp
+        fill.color = 0x24FFFFFF
+        rect.set(16f * dp, barY, cw - 16f * dp, barY + 6f * dp)
+        c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
+        fill.color = 0xFF5EEAD4.toInt()
+        rect.set(16f * dp, barY, 16f * dp + (cw - 32f * dp) * pct, barY + 6f * dp)
+        c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
+
+        label(c, "PASSED $dodged / $TOTAL", cx, barY + 20f * dp, 11f, 0xFF9FE8D2.toInt())
+
+        // dots for the current level
+        val lv = curLevel()
+        val from = LEVEL_FROM[lv]
+        val to = if (lv < 3) LEVEL_FROM[lv + 1] - 1 else TOTAL
+        val n = to - from + 1
+        val dotY = barY + 32f * dp
+        val gapDot = 11f * dp
+        val totalW = n * gapDot
+        var dx = cx - totalW / 2f + gapDot / 2f
+        fill.color = 0x2EFFFFFF
+        for (i in from..to) {
+            val done = i <= dodged + hits
+            fill.color = if (done) 0xFFFFD23F.toInt() else 0x2EFFFFFF
+            c.drawCircle(dx, dotY, 3.2f * dp, fill)
+            dx += gapDot
+        }
+
+        // YOU track + target dot
+        val youY = dotY + 20f * dp
+        val trackW = cw * 0.44f
+        val trackX = cx - trackW / 2f
+        fill.color = 0x24FFFFFF
+        rect.set(trackX, youY - 5f * dp, trackX + trackW, youY + 5f * dp)
+        c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
+
+        if (targetShown >= 0) {
+            val tx = when (targetShown) {
+                GAP_LEFT -> trackX + trackW * 0.04f
+                GAP_RIGHT -> trackX + trackW * 0.96f
+                else -> cx
+            }
+            fill.color = 0xFF38FF9A.toInt()
+            c.drawCircle(tx, youY, 7f * dp, fill)
+        }
+
+        val dir = if (reverseNow) -sideways else sideways
+        val youX = cx + (dir / LEAN_TH).coerceIn(-1f, 1f) * (trackW / 2f)
+        fill.color = 0xFF5EEAD4.toInt()
+        c.drawCircle(youX, youY, 9f * dp, fill)
+
+        label(c, "YOU", trackX - 22f * dp, youY + 4f * dp, 10f, 0xFF7FE7C8.toInt())
+        label(c, "JUMP", trackX + trackW + 26f * dp, youY + 4f * dp, 10f, if (up) 0xFF8EF7C4.toInt() else 0x40FFFFFF)
+
+        // level header (small, persistent)
+        if (levelShown >= 0) {
+            label(c, LEVEL_NAMES[levelShown], cx, youY + 34f * dp, 13f, 0xFFFFFFFF.toInt())
+            label(c, LEVEL_SUBS[levelShown], cx, youY + 56f * dp, 21f, THEME_HEAD[levelShown])
+        }
+
+        // cue: big arrow + hint + timing bar
+        if (hintShown >= 0 && phase == PHASE_PLAY) {
+            val nw = nearestWall
+            val nd = if (nw != null) nw.worldZ - camZ else 99f
+            val p = ((14f - nd) / (14f - HIT_Z)).coerceIn(0f, 1f)
+            val hintCol = when (hintShown) {
+                GAP_CENTER -> 0xFFCFE9FF.toInt()
+                GAP_JUMP -> 0xFF8EF7C4.toInt()
+                else -> 0xFFFFD23F.toInt()
+            }
+            val hy = chh * 0.86f
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 34f * sp
+            txt.color = hintCol
+            c.drawText(HINT_TEXT[hintShown], cx + 18f * dp, hy, txt)
+            txt.textSize = 46f * sp
+            c.drawText(HINT_ARROW[hintShown], cx - 105f * dp, hy, txt)
+
+            val bw = cw * 0.58f
+            val by = hy + 14f * dp
+            fill.color = 0x29FFFFFF
+            rect.set(cx - bw / 2f, by, cx + bw / 2f, by + 6f * dp)
+            c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
+            fill.color = if (p > 0.72f) 0xFFFF5D7A.toInt() else hintCol
+            rect.set(cx - bw / 2f, by, cx - bw / 2f + bw * p, by + 6f * dp)
+            c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
+        }
+
+        // reverse tag
+        if (reverseShown) {
+            label(c, "REVERSE!  left \u2194 right", cx, chh * 0.70f, 15f, 0xFFFF5D7A.toInt())
+        }
+    }
+
+    private fun drawIntro(c: Canvas) {
+        val a = ((introUntil - now) / 400.0).coerceIn(0.0, 1.0).toFloat()
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 22f * sp
+        txt.color = Color.argb((a * 255).toInt(), 255, 255, 255)
+        c.drawText("DODGE WITH YOUR", cx, chh * 0.22f, txt)
+        txt.textSize = 44f * sp
+        txt.color = Color.argb((a * 255).toInt(), 255, 210, 63)
+        c.drawText("REAL HEAD", cx, chh * 0.22f + 46f * sp, txt)
+    }
+
+    private fun drawMsg(c: Canvas) {
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 44f * sp
+        txt.color = 0xFFEAFFFF.toInt()
+        c.drawText(msgText, cx, chh * 0.5f, txt)
+    }
+
+    private fun drawCalib(c: Canvas) {
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 20f * sp
+        txt.color = Color.WHITE
+        if (faceSeen) {
+            val left = ceil((CALIB_MS - (now - calibStart)) / 1000.0).toInt().coerceAtLeast(1)
+            txt.textSize = 64f * sp
+            c.drawText(left.toString(), cx, chh * 0.46f, txt)
+            txt.textSize = 18f * sp
+            c.drawText("Look straight at the camera...", cx, chh * 0.46f + 34f * sp, txt)
+        } else {
+            c.drawText("Look straight at the camera...", cx, chh * 0.46f, txt)
+        }
+    }
+
+    private fun drawCountdown(c: Canvas) {
+        val left = ceil(COUNTDOWN_S - (now - countdownAt) / 1000.0).toInt()
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 72f * sp
+        txt.color = Color.WHITE
+        c.drawText(left.toString(), cx, chh * 0.5f, txt)
+    }
+
+    private fun drawReady(c: Canvas) {
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 24f * sp
+        txt.color = Color.WHITE
+        c.drawText("DODGE WITH YOUR", cx, chh * 0.34f, txt)
+        txt.textSize = 46f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("REAL HEAD", cx, chh * 0.34f + 48f * sp, txt)
+
+        txt.textSize = 15f * sp
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText("Lean left or right, lift your head to jump.", cx, chh * 0.56f, txt)
+        c.drawText("100 walls.", cx, chh * 0.56f + 22f * sp, txt)
+
+        txt.textSize = 22f * sp
+        txt.color = 0xFF5EEAD4.toInt()
+        c.drawText("TAP TO START", cx, chh * 0.78f, txt)
+    }
+
+    private fun drawOver(c: Canvas) {
+        fill.color = 0xCC010805.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 24f * sp
+        txt.color = Color.WHITE
+        c.drawText("HOW MANY WALLS", cx, chh * 0.26f, txt)
+        txt.textSize = 28f * sp
+        txt.color = 0xFFFF4D7D.toInt()
+        c.drawText("HIT YOU?", cx, chh * 0.26f + 30f * sp, txt)
+
+        txt.textSize = 70f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("$hits / $TOTAL", cx, chh * 0.26f + 110f * sp, txt)
+
+        val tiers = arrayOf("0   UNTOUCHABLE", "1-9   FAST REFLEXES", "10+   TRY AGAIN")
+        val on = when {
+            hits == 0 -> 0
+            hits <= 9 -> 1
+            else -> 2
+        }
+        for (i in 0..2) {
+            val y = chh * 0.26f + 150f * sp + i * 52f * sp
+            val bx = cx - 150f * dp
+            val bw = 300f * dp
+            fill.color = if (i == on) 0x33FFFFFF else 0x14FFFFFF
+            rect.set(bx, y, bx + bw, y + 42f * dp)
+            c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+            stroke.color = when (i) {
+                0 -> 0xFF5EEAD4.toInt()
+                1 -> 0xFF3EC8FF.toInt()
+                else -> 0xFFFF4D7D.toInt()
+            }
+            stroke.alpha = if (i == on) 255 else 70
+            stroke.strokeWidth = 2f * dp
+            c.drawRoundRect(rect, 14f * dp, 14f * dp, stroke)
+            stroke.alpha = 255
+
+            txt.textSize = 16f * sp
+            txt.color = if (i == on) Color.WHITE else 0x80FFFFFF.toInt()
+            c.drawText(tiers[i], cx, y + 27f * dp, txt)
+        }
+
+        txt.textSize = 15f * sp
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText("You dodged $dodged of $TOTAL walls.", cx, chh * 0.26f + 330f * sp, txt)
+
+        txt.textSize = 20f * sp
+        txt.color = 0xFF5EEAD4.toInt()
+        c.drawText("TAP TO PLAY AGAIN", cx, chh * 0.86f, txt)
+    }
+
+    // ---- touch -------------------------------------------------------------
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_DOWN) {
+            if (phase == PHASE_READY) {
+                phase = PHASE_CALIB
+                calibStart = 0.0
+                calibSx = 0f
+                calibSy = 0f
+                calibN = 0
+                onStart?.invoke()
+            } else if (phase == PHASE_OVER) {
+                phase = PHASE_COUNT
+                countdownAt = now
+            }
+        }
+        return true
+    }
+
+    fun isRunning() = phase == PHASE_PLAY || phase == PHASE_OVER || phase == PHASE_COUNT || phase == PHASE_CALIB
+}
