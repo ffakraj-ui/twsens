@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  var VERSION = '7.0.0';
-  var BUILD = '2026-12-26 15:40 IST';
+  var VERSION = '8.0.0';
+  var BUILD = '2026-12-26 16:20 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -32,13 +32,14 @@
   var GAP_SLIDE_MS = 420;    // the hole slides from the old spot to the new one
   var GAP_BURST_MS = 750;    // shockwave rings
 
-  // Speed ramps up smoothly with the wall number, Temple-Run style: a little
-  // faster every wall instead of sudden jumps between levels.
-  // +1% speed after every 10 walls passed
-  var SPEED_BASE = 2.1;
+  // +1% speed for every 5% of the walls PASSED (a hit does not count, so the
+  // speed stays where it was when you failed). Hard cap: +50% in total.
+  var SPEED_BASE = 2.1, SPEED_MAX_GAIN = 0.5;
   function speedNow() {
-    var steps = Math.floor((dodged + hits) / 10);
-    return SPEED_BASE * (1 + 0.01 * steps);
+    var step = Math.max(1, TOTAL * 0.05);
+    var steps = Math.floor(dodged / step);
+    var gain = Math.min(SPEED_MAX_GAIN, steps * 0.01);
+    return SPEED_BASE * (1 + gain);
   }
 
   // the last 5 walls are "reverse" walls: left is right and right is left
@@ -49,8 +50,13 @@
     { name: 'LEVEL 1', sub: 'DODGE THE WALLS', gapMoves: false, from: 1 },
     { name: 'LEVEL 2', sub: 'FASTER!', gapMoves: false, from: 21 },
     { name: 'LEVEL 3', sub: 'THE GAP MOVES!', gapMoves: true, from: 51 },
-    { name: 'FINAL 20', sub: 'SUPER FAST!', gapMoves: true, from: 81 }
+    { name: 'FINAL 20', sub: 'SUPER FAST!', gapMoves: false, from: 81 }
   ];
+  // the gap only moves inside level 3 (walls 51-80 of 100: 30 walls), so it is
+  // gone for the last 20% and it is never on together with a reverse wall
+  function gapMovesAt(index) {
+    return LEVELS[levelOf(index)].gapMoves && !isReverse(index);
+  }
   // the corridor neon colour changes with the level, like the video
   var THEMES = [
     { ring: '80, 255, 170', head: '#8ef7c4' },
@@ -319,7 +325,7 @@
       var d = w.worldZ - camZ;
 
       // level 3+: the gap jumps to another spot when the wall is close
-      if (!w.moved && LEVELS[levelOf(w.index)].gapMoves && d <= GAP_MOVE_Z) {
+      if (!w.moved && gapMovesAt(w.index) && d <= GAP_MOVE_Z) {
         var options = ['left', 'right', 'center', 'jump'].filter(function (g) { return g !== w.gap; });
         var other = options[Math.floor(Math.random() * options.length)];
         w.prevGap = w.gap;
