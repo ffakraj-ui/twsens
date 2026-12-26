@@ -1,13 +1,13 @@
 /*
  * game.js — twsens "dodge the walls" game.
- * You run down a neon corridor: 20 red walls come at you and you lean left or
- * right with your real head to get through the gap.
+ * You run down a neon corridor: 100 red walls come at you. Lean left / right,
+ * stay centre, or lift your head up to jump, to get through the gap.
  */
 (function () {
   'use strict';
 
-  var VERSION = '2.2.0';
-  var BUILD = '2026-12-26 12:05 IST';
+  var VERSION = '3.0.0';
+  var BUILD = '2026-12-26 12:35 IST';
 
   var VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs';
   var WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
@@ -15,7 +15,7 @@
 
   // ---- tuning ------------------------------------------------------------
 
-  var TOTAL = 20;            // walls in one run
+  var TOTAL = 100;           // walls in one run
   var W = 1.18, H = 1.62;    // corridor half width / half height (world units)
   var Z_FAR = 24;            // distance at which a new wall appears
   var SPACING = 6.0;         // distance between walls
@@ -23,38 +23,39 @@
   var GONE_Z = 0.55;         // past this it has gone through you
   var RING_STEP = 1.3;       // corridor rings (the "speed" lines)
   var LEAN_TH = 0.035;       // normalised head shift to count as a lean
+  var JUMP_TH = 0.035;       // normalised head lift to count as a jump
   var CALIB_MS = 3000;       // straight-ahead centre, measured after Start
   var COUNTDOWN_S = 3;
   var DETECT_MS = 80;        // head detection ~12 times a second, keeps 60 fps drawing
-  var GAP_MOVE_Z = 8.5;      // level 3: the gap jumps while the wall is still this far
+  var GAP_MOVE_Z = 5.6;      // level 3+: the gap jumps when the wall gets this close
   var GAP_MOVE_MS = 1200;    // how long the "gap moved" effect lasts
   var GAP_SLIDE_MS = 420;    // the hole slides from the old spot to the new one
   var GAP_BURST_MS = 750;    // shockwave rings
 
   var LEVELS = [
-    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', speed: 2.2 },
-    { name: 'LEVEL 2', sub: 'FASTER!', speed: 2.8 },
-    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', speed: 3.2 },
-    { name: 'FINAL 5', sub: 'SUPER FAST!', speed: 3.8 }
+    { name: 'LEVEL 1', sub: 'DODGE THE WALLS', speed: 2.2, gapMoves: false },
+    { name: 'LEVEL 2', sub: 'FASTER!', speed: 2.8, gapMoves: false },
+    { name: 'LEVEL 3', sub: 'THE GAP MOVES!', speed: 3.2, gapMoves: true },
+    { name: 'LEVEL 4', sub: 'SUPER FAST!', speed: 3.8, gapMoves: true }
   ];
   function levelOf(index) {
-    if (index >= 16) return 3;
-    if (index >= 11) return 2;
-    if (index >= 5) return 1;
+    if (index >= 61) return 3;
+    if (index >= 31) return 2;
+    if (index >= 11) return 1;
     return 0;
   }
 
-  var HINTS = { left: 'LEAN LEFT', right: 'LEAN RIGHT', center: 'STAY CENTER' };
-  var ARROWS = { left: '←', right: '→', center: '•' };
+  var HINTS = { left: 'LEAN LEFT', right: 'LEAN RIGHT', center: 'STAY CENTER', jump: 'JUMP' };
+  var ARROWS = { left: '←', right: '→', center: '•', jump: '↑' };
 
   // ---- DOM ---------------------------------------------------------------
 
   var $ = function (id) { return document.getElementById(id); };
   var el = {
     stage: $('stage'), canvas: $('view'), video: $('video'),
-    wallCount: $('wallCount'), hits: $('hits'), dots: $('dots'),
+    wallCount: $('wallCount'), hits: $('hits'), passed: $('passedCount'), progressFill: $('progressFill'),
     banner: $('banner'), cue: $('cue'), hint: $('hint'), timeFill: $('timeFill'),
-    msg: $('msg'), flash: $('flash'),
+    msg: $('msg'),
     camWrap: $('camWrap'), leanDot: $('leanDot'),
     startScreen: $('startScreen'), startBtn: $('startBtn'), loadNote: $('loadNote'),
     resultScreen: $('resultScreen'), resultTitle: $('resultTitle'),
@@ -69,6 +70,7 @@
   var nextWall = 0;
   var hits = 0, dodged = 0;
   var lean = 0;         // -1 left, 0 centre, +1 right
+  var up = false;       // head lifted = jump
   var headX = 0.5, headY = 0.5;        // raw nose position, 0..1
   var baseX = 0.5, baseY = 0.5;        // calibrated centre
   var sideways = 0;                     // smoothed, + = leaning right
@@ -81,11 +83,75 @@
   var hintShown = '';
   var moveFlashUntil = 0;
   var barShown = -1;
-  var overrideInput = null;             // { lean } — test hook
+  var overrideInput = null;             // { lean, up } — test hook
+  var jumpLift = 0;                     // camera lift while jumping
   var paused = false;                    // test hook: freeze the simulation
 
   var CW = 0, CH = 0, cx = 0, cy = 0, FOCAL = 0;
   var backdrop = document.createElement('canvas');
+
+  // ---- sound -------------------------------------------------------------
+
+  var audio = null;
+
+  function initAudio() {
+    if (audio) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { audio = new AC(); } catch (e) { audio = null; }
+  }
+
+  function tone(freq, dur, type, vol, slideTo, delay) {
+    if (!audio) return;
+    try {
+      if (audio.state === 'suspended') audio.resume();
+      var t0 = audio.currentTime + (delay || 0);
+      var o = audio.createOscillator();
+      var g = audio.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(freq, t0);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol || 0.1, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(audio.destination);
+      o.start(t0); o.stop(t0 + dur + 0.03);
+    } catch (e) { /* audio is a nice-to-have */ }
+  }
+
+  function noiseBurst(dur, vol, from, to) {
+    if (!audio) return;
+    try {
+      if (audio.state === 'suspended') audio.resume();
+      var t0 = audio.currentTime;
+      var len = Math.floor(audio.sampleRate * dur);
+      var buf = audio.createBuffer(1, len, audio.sampleRate);
+      var d = buf.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      var src = audio.createBufferSource(); src.buffer = buf;
+      var f = audio.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.1;
+      f.frequency.setValueAtTime(from || 400, t0);
+      f.frequency.exponentialRampToValueAtTime(to || 2400, t0 + dur);
+      var g = audio.createGain(); g.gain.value = vol || 0.12;
+      src.connect(f); f.connect(g); g.connect(audio.destination);
+      src.start(t0);
+    } catch (e) { /* ignore */ }
+  }
+
+  var sfx = {
+    pass: function () { tone(760, 0.09, 'triangle', 0.09, 1200); },
+    hit: function () { tone(190, 0.35, 'sawtooth', 0.14, 55); },
+    jump: function () { tone(300, 0.2, 'sine', 0.11, 780); },
+    move: function () { noiseBurst(0.32, 0.13, 320, 2800); },
+    level: function () {
+      tone(523, 0.12, 'triangle', 0.09, 0, 0);
+      tone(659, 0.12, 'triangle', 0.09, 0, 0.11);
+      tone(784, 0.2, 'triangle', 0.11, 0, 0.22);
+    },
+    tick: function () { tone(660, 0.08, 'square', 0.06); },
+    go: function () { tone(880, 0.22, 'square', 0.09); },
+    end: function () { tone(392, 0.25, 'triangle', 0.1, 0, 0); tone(523, 0.35, 'triangle', 0.1, 0, 0.22); }
+  };
 
   // ---- mediapipe ---------------------------------------------------------
 
@@ -148,7 +214,9 @@
 
   function pickGap(index, prevGap) {
     if (index === 1) return 'right';
-    var bag = ['left', 'left', 'right', 'right', 'center'];
+    if (index === 2) return 'jump';
+    if (index === 3) return 'left';
+    var bag = ['left', 'left', 'right', 'right', 'center', 'jump'];
     var g = bag[Math.floor(Math.random() * bag.length)];
     var guard = 0;
     while (g === prevGap && guard++ < 5) g = bag[Math.floor(Math.random() * bag.length)];
@@ -177,7 +245,6 @@
     hintShown = '';
     barShown = -1;
     spawnWall(nextWall++, Z_FAR - 6);
-    renderDots();
     updateHud();
   }
 
@@ -192,22 +259,24 @@
     var ok;
     if (w.gap === 'left') ok = lean === -1;
     else if (w.gap === 'right') ok = lean === 1;
-    else ok = lean === 0;
+    else if (w.gap === 'jump') ok = up;
+    else ok = lean === 0 && !up;
 
     if (ok) {
       dodged++;
-      flash('good');
+      sfx.pass();
     } else {
       hits++;
       w.hit = true;
-      flash('bad');
       shake = 1;
+      sfx.hit();
+      showMsg('HIT!', 450);
     }
     updateHud();
   }
 
   function update(dt) {
-    if (overrideInput) { lean = overrideInput.lean; }
+    if (overrideInput) { lean = overrideInput.lean; up = !!overrideInput.up; }
 
     var speed = currentSpeed();
     camZ += speed * dt;
@@ -216,8 +285,8 @@
       var w = walls[i];
       var d = w.worldZ - camZ;
 
-      // level 3: the gap jumps to another spot at the last moment
-      if (!w.moved && levelOf(w.index) === 2 && d <= GAP_MOVE_Z) {
+      // level 3+: the gap jumps to another spot when the wall is close
+      if (!w.moved && LEVELS[levelOf(w.index)].gapMoves && d <= GAP_MOVE_Z) {
         var other;
         do { other = pickGap(w.index + 3, w.gap); } while (other === w.gap);
         w.prevGap = w.gap;
@@ -225,9 +294,8 @@
         w.moved = true;
         w.movedAt = performance.now();
         moveFlashUntil = w.movedAt + GAP_MOVE_MS;
-        flash('move');
-        shake = Math.max(shake, 0.55);
-        showMsg('GAP MOVED!', GAP_MOVE_MS - 200, true);
+        shake = Math.max(shake, 0.35);
+        sfx.move();
         hintShown = '';   // force the hint text to refresh
       }
 
@@ -287,30 +355,18 @@
       barShown = pct;
       el.timeFill.style.width = pct + '%';
     }
-    var cls = 'cue on' + (gap === 'center' ? ' center' : '') + (p > 0.72 ? ' now' : '') + (performance.now() < moveFlashUntil ? ' moved' : '');
+    var cls = 'cue on' + (gap === 'center' ? ' center' : gap === 'jump' ? ' jump' : '') + (p > 0.72 ? ' now' : '') + (performance.now() < moveFlashUntil ? ' moved' : '');
     if (el.cue.className !== cls) el.cue.className = cls;
   }
 
   // ---- HUD ---------------------------------------------------------------
 
-  function renderDots() {
-    el.dots.innerHTML = '';
-    for (var i = 1; i <= TOTAL; i++) {
-      var d = document.createElement('div');
-      d.className = 'dot';
-      el.dots.appendChild(d);
-    }
-  }
-
   function updateHud() {
-    el.hits.textContent = 'HITS ' + hits;
     var done = dodged + hits;
-    el.wallCount.textContent = 'WALL ' + Math.min(done, TOTAL) + ' OF ' + TOTAL;
-    var dots = el.dots.children;
-    for (var i = 0; i < dots.length; i++) {
-      var n = i + 1;
-      dots[i].className = 'dot' + (n <= done ? ' done' : '') + (n === done + 1 ? ' now' : '');
-    }
+    el.hits.textContent = 'HITS ' + hits;
+    el.wallCount.textContent = 'WALL ' + Math.min(done + 1, TOTAL) + ' OF ' + TOTAL;
+    el.passed.textContent = 'PASSED ' + dodged;
+    el.progressFill.style.width = (done / TOTAL * 100).toFixed(1) + '%';
   }
 
   function showBanner(lv) {
@@ -318,17 +374,13 @@
     el.banner.className = 'banner on lvl' + (lv + 1);
     el.banner.innerHTML = '<div class="l1">' + L.name + '</div><div class="l2">' + L.sub + '</div>';
     bannerUntil = performance.now() + 1700;
+    if (lv > 0) sfx.level();
   }
 
   function showMsg(text, ms, boom) {
     el.msg.innerHTML = '<span class="big' + (boom ? ' boom' : '') + '">' + text + '</span>';
     el.msg.className = 'msg on';
     msgUntil = performance.now() + (ms || 900);
-  }
-
-  function flash(kind) {
-    el.flash.className = 'flash ' + kind;
-    setTimeout(function () { el.flash.className = 'flash'; }, 220);
   }
 
   // ---- drawing -----------------------------------------------------------
@@ -366,6 +418,7 @@
     if (gap === 'left') return { x0: -W, x1: -W + col, y0: -H, y1: H };
     if (gap === 'center') return { x0: -col / 2, x1: col / 2, y0: -H, y1: H };
     if (gap === 'right') return { x0: W - col, x1: W, y0: -H, y1: H };
+    if (gap === 'jump') return { x0: -W, x1: W, y0: H * 0.32, y1: H };   // bottom strip: jump over
     return { x0: -W, x1: -W + col, y0: -H, y1: H };   // fallback: left column
   }
 
@@ -567,11 +620,17 @@
     var dy = headY - baseY;     // + = down
     var raw = -dx;              // + = player leaning right
 
+    var lift = baseY - headY;   // + = head raised
+
     if (overrideInput) {
       lean = overrideInput.lean;
+      up = !!overrideInput.up;
       sideways = overrideInput.lean * 0.1;
     } else {
       lean = raw > LEAN_TH ? 1 : (raw < -LEAN_TH ? -1 : 0);
+      var wasUp = up;
+      up = lift > JUMP_TH;
+      if (up && !wasUp) sfx.jump();
       sideways += (raw - sideways) * Math.min(1, dt * 14);
     }
 
@@ -647,12 +706,17 @@
     }
   }
 
+  var lastBeep = -1;
+
   function feedCountdown(now) {
     var left = Math.ceil(COUNTDOWN_S - (now - countdownAt) / 1000);
     if (left > 0) {
       el.msg.innerHTML = '<span class="big">' + left + '</span>';
+      if (left !== lastBeep) { lastBeep = left; sfx.tick(); }
     } else {
       el.msg.className = 'msg';
+      lastBeep = -1;
+      sfx.go();
       phase = 'playing';
       resetGame();
       showBanner(0);
@@ -666,6 +730,7 @@
     el.resultText.textContent = 'You dodged ' + dodged + ' of ' + TOTAL + ' walls — ' + hits + ' hit you.';
     el.resultScreen.hidden = false;
     el.msg.className = 'msg';
+    sfx.end();
   }
 
   function restart() {
@@ -702,9 +767,10 @@
     if (phase === 'countdown') feedCountdown(ts);
     if (phase === 'playing' && !paused) update(dt);
 
-    // camera bob while running
+    // camera bob while running + a lift when you jump
     var t = ts / 1000;
-    camY = Math.sin(t * 9) * 0.012;
+    jumpLift += ((up ? 0.32 : 0) - jumpLift) * Math.min(1, dt * 12);
+    camY = Math.sin(t * 9) * 0.012 - jumpLift;
 
     if (shake > 0) shake = Math.max(0, shake - dt * 3);
     if (bannerUntil && ts > bannerUntil) { el.banner.className = 'banner'; bannerUntil = 0; }
@@ -715,11 +781,10 @@
 
   // ---- boot --------------------------------------------------------------
 
-  el.startBtn.addEventListener('click', startGame);
-  el.againBtn.addEventListener('click', restart);
+  el.startBtn.addEventListener('click', function () { initAudio(); startGame(); });
+  el.againBtn.addEventListener('click', function () { initAudio(); restart(); });
 
   resize();
-  renderDots();
   el.stamp.textContent = 'twsens game v' + VERSION + ' · ' + BUILD;
   requestAnimationFrame(loop);
 
@@ -727,7 +792,7 @@
   window.twsensGame = {
     get state() {
       return {
-        phase: phase, hits: hits, dodged: dodged, lean: lean,
+        phase: phase, hits: hits, dodged: dodged, lean: lean, up: up,
         walls: walls.length, nextWall: nextWall, headX: headX, headY: headY,
         baseX: baseX, baseY: baseY, camZ: camZ
       };

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>twsens — dodge the walls</title>
-  <link rel="stylesheet" href="game.css?v=4">
+  <link rel="stylesheet" href="game.css?v=5">
 </head>
 <body>
   <div id="stage">
@@ -12,10 +12,11 @@
 
     <div class="hud">
       <div class="top">
-        <span id="wallCount">WALL 0 OF 20</span>
+        <span id="wallCount">WALL 1 OF 100</span>
         <span id="hits">HITS 0</span>
       </div>
-      <div id="dots" class="dots"></div>
+      <div class="progress"><div id="progressFill"></div></div>
+      <div class="passed"><span id="passedCount">PASSED 0</span> / 100</div>
       <div id="banner" class="banner"></div>
       <div id="cue" class="cue">
         <div id="hint" class="hint"></div>
@@ -23,8 +24,6 @@
       </div>
       <div id="msg" class="msg"></div>
     </div>
-
-    <div id="flash" class="flash"></div>
 
     <div id="camWrap" class="cam" hidden>
       <video id="video" playsinline muted></video>
@@ -36,9 +35,10 @@
 
     <div id="startScreen" class="screen">
       <h1>DODGE WITH YOUR <em>REAL HEAD</em></h1>
-      <p class="lead">Lean left or right. 20 walls.</p>
+      <p class="lead">Lean left or right, or lift your head to jump. 100 walls.</p>
       <ul class="how">
         <li><b>Left / right gap</b> — lean your head that side</li>
+        <li><b>Bottom gap</b> — lift your head up to jump</li>
         <li><b>Centre gap</b> — stay straight</li>
       </ul>
       <button id="startBtn">Start game</button>
@@ -55,6 +55,6 @@
   </div>
 
   <script src="pose.js?v=3"></script>
-  <script src="game.js?v=4"></script>
+  <script src="game.js?v=5"></script>
 </body>
 </html>

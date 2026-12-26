@@ -93,24 +93,25 @@ subscribe to.
 
 ## The game — `game.html`
 
-A neon corridor, 20 red walls coming at you. Each wall has one gap: lean left,
-lean right, or stay centre to get through it.
+A neon corridor, 100 red walls coming at you. Each wall has one gap: lean left,
+lean right, stay centre, or lift your head up to jump through the bottom gap.
 
 - **Start game** → camera + 3 s to centre your head → 3-2-1 → walls start.
-- **Level 1** (walls 1–4) normal speed · **Level 2** (5–10) *FASTER!* ·
-  **Level 3** (11–15) *THE GAP MOVES!* — while the wall is still 8.5 units
-  away the gap jumps to another spot with a cyan flash + pulse · **FINAL 5**
-  (16–20) *SUPER FAST!*
-- HUD: wall counter, hit counter, 20 dots, and a `LEAN LEFT / LEAN RIGHT /
-  STAY CENTER` hint for the wall you are about to reach, with a timing bar
-  that fills as the wall gets close (full = the moment of truth).
+- **Level 1** (walls 1–10) normal speed · **Level 2** (11–30) *FASTER!* ·
+  **Level 3** (31–60) *THE GAP MOVES!* — when the wall is 5.6 units away the
+  gap slides to another spot (shockwave + sparks) · **Level 4** (61–100)
+  *SUPER FAST!*
+- HUD: `WALL n OF 100`, `HITS n`, a progress bar, `PASSED n / 100`, and a
+  `LEAN LEFT / LEAN RIGHT / STAY CENTER / JUMP` hint with a timing bar that
+  fills as the wall gets close (full = the moment of truth).
 - The result screen shows how many of the 20 walls you dodged and how many hit
   you. **Play again** restarts without redoing the 3 s centre.
 
 Head input: the nose tip's position relative to the calibrated centre —
-sideways shift = lean (right/left), threshold 3.5% of the frame width
-(`LEAN_TH` in `game.js`). Head detection runs ~12 times a second so the
-drawing stays at 60 fps.
+sideways shift = lean (right/left), upward shift = jump. Thresholds are 3.5%
+of the frame width / height (`LEAN_TH`, `JUMP_TH` in `game.js`). Head
+detection runs ~12 times a second so the drawing stays at 60 fps. Sounds are
+synthesised with the Web Audio API (no audio files).
 
 ## Files
 
