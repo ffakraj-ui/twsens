@@ -51,7 +51,7 @@ class GameView(context: Context) : View(context) {
     private val GAP_MOVE_MS = 1200.0
     private val GAP_SLIDE_MS = 420.0
     private val GAP_BURST_MS = 750.0
-    private val SPEED_BASE = 2.8f
+    private val SPEED_BASE = 3.1f
     private val SPEED_MAX_GAIN = 0.5f
     private val SUPER_FAST_MIN = 1.5f
     private val SUPER_FAST_MAX = 1.7f
@@ -72,6 +72,7 @@ class GameView(context: Context) : View(context) {
     private val PHASE_MODE = 8
     private val PHASE_LEVELS = 9
     private val PHASE_SOON = 10
+    private val PHASE_SPLASH = 11
 
     // ---- levels: walls, gap-move walls, super-fast walls, reverse walls, allowed hits
     private class LevelSpec(val walls: Int, val moves: Int, val fast: Int, val reverse: Int, val maxHits: Int)
@@ -86,17 +87,37 @@ class GameView(context: Context) : View(context) {
         LevelSpec(80, 24, 20, 5, 0),
         LevelSpec(80, 24, 20, 10, 0),
         LevelSpec(100, 26, 20, 10, 0),
-        LevelSpec(100, 26, 30, 0, 3),
-        LevelSpec(110, 30, 35, 5, 3),
-        LevelSpec(120, 30, 40, 10, 3),
-        LevelSpec(130, 35, 45, 10, 3),
-        LevelSpec(140, 35, 50, 15, 3),
-        LevelSpec(150, 40, 55, 15, 3),
-        LevelSpec(160, 45, 60, 15, 2),
-        LevelSpec(170, 45, 70, 20, 2),
-        LevelSpec(180, 50, 80, 20, 2),
-        LevelSpec(190, 55, 90, 20, 2),
-        LevelSpec(200, 40, 150, 10, 2)
+        LevelSpec(100, 26, 30, 0, 5),
+        LevelSpec(110, 28, 32, 5, 5),
+        LevelSpec(120, 30, 35, 5, 6),
+        LevelSpec(130, 32, 38, 10, 6),
+        LevelSpec(140, 34, 40, 10, 7),
+        LevelSpec(150, 36, 42, 10, 7),
+        LevelSpec(160, 38, 45, 15, 8),
+        LevelSpec(170, 40, 48, 15, 8),
+        LevelSpec(180, 42, 50, 15, 9),
+        LevelSpec(190, 44, 52, 20, 9),
+        LevelSpec(200, 46, 55, 20, 10),
+        LevelSpec(210, 48, 58, 20, 11),
+        LevelSpec(220, 50, 60, 25, 12),
+        LevelSpec(230, 52, 62, 25, 13),
+        LevelSpec(240, 54, 65, 25, 14),
+        LevelSpec(250, 56, 68, 30, 15),
+        LevelSpec(260, 58, 70, 30, 16),
+        LevelSpec(270, 60, 72, 30, 17),
+        LevelSpec(280, 62, 75, 35, 18),
+        LevelSpec(290, 64, 78, 35, 19),
+        LevelSpec(300, 66, 80, 35, 20),
+        LevelSpec(310, 68, 82, 40, 21),
+        LevelSpec(320, 70, 85, 40, 22),
+        LevelSpec(330, 72, 88, 40, 23),
+        LevelSpec(340, 74, 90, 45, 24),
+        LevelSpec(350, 76, 92, 45, 25),
+        LevelSpec(360, 78, 95, 45, 26),
+        LevelSpec(370, 80, 98, 50, 27),
+        LevelSpec(380, 82, 100, 50, 28),
+        LevelSpec(390, 84, 102, 50, 29),
+        LevelSpec(400, 86, 105, 55, 30)
     )
     private val LEVEL_COUNT = LEVELS.size
 
@@ -130,7 +151,8 @@ class GameView(context: Context) : View(context) {
 
     // ---- state -------------------------------------------------------------
 
-    private var phase = PHASE_HOME
+    private var phase = PHASE_SPLASH
+    private var splashStart = 0.0
     private val walls = ArrayList<Wall>()
     private var nextWall = 0
     private var hits = 0
@@ -160,6 +182,7 @@ class GameView(context: Context) : View(context) {
     private var screenAnim = 0f
     private var passPulse = 0f
     private var streak = 0
+    private var slowWallsLeft = 0
     private var newBest = false
     private var bestHits = -1
     private var soundOn = true
@@ -298,12 +321,15 @@ class GameView(context: Context) : View(context) {
         val step = max(1f, totalWalls * 0.05f)
         val steps = (dodged / step).toInt()
         val gain = min(SPEED_MAX_GAIN, steps * 0.01f)
-        return SPEED_BASE * (1f + gain)
+        val lvl = 1f + levelIndex * 0.012f     // har level thoda tez
+        return SPEED_BASE * lvl * (1f + gain)
     }
 
     private fun currentSpeed(): Float {
-        for (w in walls) if (!w.resolved) return speedNow() * w.mul
-        return speedNow()
+        // level 30 ke baad hit par 3 walls tak speed thodi kam
+        val slowMul = if (slowWallsLeft > 0) 0.78f else 1f
+        for (w in walls) if (!w.resolved) return speedNow() * w.mul * slowMul
+        return speedNow() * slowMul
     }
 
     private fun pickGap(index: Int, prev: Int): Int {
@@ -380,6 +406,7 @@ class GameView(context: Context) : View(context) {
         } else {
             hits++
             streak = 0
+            if (levelIndex >= 29) slowWallsLeft = 3     // level 30+: hit ke baad 3 walls slow
             w.hit = true
             shake = 1f
             hitFlash = 1f
@@ -400,6 +427,21 @@ class GameView(context: Context) : View(context) {
         // level pass: sab walls paar, aur hits limit ke andar
         levelWon = maxHits == 0 || hits <= maxHits
         if (levelWon) {
+            // confetti
+            val cols = intArrayOf(0xFF5EEAD4.toInt(), 0xFFFFD23F.toInt(), 0xFFFF4D7D.toInt(), 0xFF3EC8FF.toInt())
+            for (k in 0 until 26) {
+                particles.add(
+                    Particle(
+                        rnd.nextFloat() * cw,
+                        -20f - rnd.nextFloat() * 120f,
+                        (rnd.nextFloat() - 0.5f) * 120f,
+                        160f + rnd.nextFloat() * 220f,
+                        1.4f + rnd.nextFloat() * 0.8f,
+                        2.2f,
+                        cols[k % cols.size]
+                    )
+                )
+            }
             val key = "lvl_best_" + levelIndex
             val prev = prefs.getInt(key, -1)
             if (prev < 0 || hits < prev) prefs.edit().putInt(key, hits).apply()
@@ -511,6 +553,7 @@ class GameView(context: Context) : View(context) {
             if (!w.resolved && d <= HIT_Z) {
                 w.resolved = true
                 judge(w)
+                if (slowWallsLeft > 0) slowWallsLeft--
             }
         }
 
@@ -700,6 +743,7 @@ class GameView(context: Context) : View(context) {
         if (phase == PHASE_MODE) { drawWithSlide(c) { drawMode(c) }; drawFade(c); return }
         if (phase == PHASE_LEVELS) { drawWithSlide(c) { drawLevels(c) }; drawFade(c); return }
         if (phase == PHASE_SOON) { drawWithSlide(c) { drawSoon(c) }; drawFade(c); return }
+        if (phase == PHASE_SPLASH) { drawSplash(c); return }
         if (phase == PHASE_OVER) { drawOver(c); drawFade(c); return }
 
         c.save()
@@ -783,6 +827,111 @@ class GameView(context: Context) : View(context) {
         fill.color = 0x2E5EEAD4
         c.drawRect(0f, 0f, cw, 3f * dp, fill)
         c.drawRect(0f, chh - 3f * dp, cw, chh, fill)
+    }
+
+    private fun starPath(cx0: Float, cy0: Float, r: Float) {
+        path.reset()
+        for (i in 0 until 10) {
+            val a = Math.toRadians((i * 36 - 90).toDouble())
+            val rr = if (i % 2 == 0) r else r * 0.45f
+            val x = cx0 + Math.cos(a).toFloat() * rr
+            val y = cy0 + Math.sin(a).toFloat() * rr
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+    }
+
+    private fun drawStar(c: Canvas, cx0: Float, cy0: Float, r: Float, col: Int, filled: Boolean) {
+        starPath(cx0, cy0, r)
+        if (filled) {
+            fill.color = col
+            c.drawPath(path, fill)
+        } else {
+            stroke.color = col
+            stroke.strokeWidth = 2f * dp
+            c.drawPath(path, stroke)
+        }
+    }
+
+    // little heart for the hit counter
+    private fun drawHeart(c: Canvas, cx0: Float, cy0: Float, r: Float, col: Int) {
+        fill.color = col
+        c.drawCircle(cx0 - r * 0.42f, cy0 - r * 0.2f, r * 0.52f, fill)
+        c.drawCircle(cx0 + r * 0.42f, cy0 - r * 0.2f, r * 0.52f, fill)
+        path.reset()
+        path.moveTo(cx0 - r * 0.9f, cy0 + r * 0.05f)
+        path.lineTo(cx0, cy0 + r)
+        path.lineTo(cx0 + r * 0.9f, cy0 + r * 0.05f)
+        path.close()
+        c.drawPath(path, fill)
+    }
+
+    // trophy for the winning board
+    private fun drawTrophy(c: Canvas, cx0: Float, cy0: Float, r: Float, col: Int) {
+        fill.color = col
+        path.reset()
+        path.moveTo(cx0 - r * 0.62f, cy0 - r * 0.75f)
+        path.lineTo(cx0 + r * 0.62f, cy0 - r * 0.75f)
+        path.lineTo(cx0 + r * 0.45f, cy0 + r * 0.05f)
+        path.lineTo(cx0, cy0 + r * 0.35f)
+        path.lineTo(cx0 - r * 0.45f, cy0 + r * 0.05f)
+        path.close()
+        c.drawPath(path, fill)
+        c.drawRect(cx0 - r * 0.12f, cy0 + r * 0.3f, cx0 + r * 0.12f, cy0 + r * 0.62f, fill)
+        c.drawRoundRect(cx0 - r * 0.45f, cy0 + r * 0.6f, cx0 + r * 0.45f, cy0 + r * 0.82f, r * 0.1f, r * 0.1f, fill)
+        // handles
+        stroke.color = col
+        stroke.strokeWidth = r * 0.16f
+        c.drawArc(cx0 - r * 1.05f, cy0 - r * 0.62f, cx0 - r * 0.5f, cy0 - r * 0.02f, 90f, 180f, false, stroke)
+        c.drawArc(cx0 + r * 0.5f, cy0 - r * 0.62f, cx0 + r * 1.05f, cy0 - r * 0.02f, -90f, 180f, false, stroke)
+    }
+
+    private fun drawSplash(c: Canvas) {
+        // dark splash with a big title and a loading bar that fills
+        fill.shader = null
+        fill.color = 0xFF04150F.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        if (splashStart == 0.0) splashStart = now
+        val p = ((now - splashStart) / 2200.0).coerceIn(0.0, 1.0).toFloat()
+
+        // glowing ring behind the logo
+        val glow = 0.5f + 0.5f * sin((now / 1000.0) * 3.0).toFloat()
+        fill.color = Color.argb((36 * glow).toInt(), 94, 234, 212)
+        c.drawCircle(cx, chh * 0.34f, 150f * dp + 16f * dp * glow, fill)
+
+        // logo: a red wall tile + yellow gap frame
+        val ls = 86f * dp
+        rect.set(cx - ls / 2f, chh * 0.34f - ls / 2f, cx + ls / 2f, chh * 0.34f + ls / 2f)
+        fill.color = 0xFFC2184A.toInt()
+        c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+        stroke.color = 0xFFFFD23F.toInt()
+        stroke.strokeWidth = 4f * dp
+        c.drawRoundRect(rect, 14f * dp, 14f * dp, stroke)
+
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 22f * sp
+        txt.color = Color.WHITE
+        c.drawText("DODGE WITH YOUR", cx, chh * 0.52f, txt)
+        txt.textSize = 46f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("REAL HEAD", cx, chh * 0.52f + 50f * sp, txt)
+
+        // loading bar
+        val bw = cw * 0.62f
+        val by = chh * 0.80f
+        fill.color = 0x24FFFFFF
+        rect.set(cx - bw / 2f, by, cx + bw / 2f, by + 8f * dp)
+        c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
+        fill.color = 0xFF5EEAD4.toInt()
+        rect.set(cx - bw / 2f, by, cx - bw / 2f + bw * p, by + 8f * dp)
+        c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
+
+        txt.textSize = 12f * sp
+        txt.color = 0xFF9FE8D2.toInt()
+        c.drawText("LOADING " + (p * 100).toInt() + "%", cx, by + 28f * dp, txt)
+
+        if (p >= 1f) setPhase(PHASE_HOME)
     }
 
     private fun drawWithSlide(c: Canvas, block: () -> Unit) {
@@ -1032,9 +1181,22 @@ class GameView(context: Context) : View(context) {
         val top = 22f * dp
         val pct = (dodged + hits).toFloat() / max(1, totalWalls)
 
-        // top row
-        label(c, "LVL ${levelIndex + 1}  -  WALL ${min(dodged + hits + 1, totalWalls)} OF $totalWalls", 16f * dp, top, 13f, 0xFFE6FFF4.toInt(), Paint.Align.LEFT)
-        label(c, "HITS $hits", cw - 16f * dp, top, 13f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
+        // top row: level chip (left) + hearts (right)
+        fill.color = 0x1A5EEAD4
+        rect.set(16f * dp, top - 14f * dp, 16f * dp + 92f * dp, top + 8f * dp)
+        c.drawRoundRect(rect, 10f * dp, 10f * dp, fill)
+        label(c, "LEVEL ${levelIndex + 1}", 16f * dp + 46f * dp, top - 1f * dp, 12f, 0xFF5EEAD4.toInt())
+
+        label(c, "${min(dodged + hits + 1, totalWalls)} / $totalWalls", cw - 16f * dp, top - 1f * dp, 13f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
+
+        // hearts (hits) next to the counter
+        val hx = cw - 16f * dp - 74f * dp
+        drawHeart(c, hx, top - 5f * dp, 7f * dp, 0xFFFF4D7D.toInt())
+        if (maxHits > 0) {
+            label(c, "$hits/$maxHits", hx - 14f * dp, top - 1f * dp, 11f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
+        } else {
+            label(c, "$hits", hx - 14f * dp, top - 1f * dp, 11f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
+        }
 
         // progress bar
         val barY = top + 10f * dp
@@ -1045,7 +1207,6 @@ class GameView(context: Context) : View(context) {
         rect.set(16f * dp, barY, 16f * dp + (cw - 32f * dp) * pct, barY + 6f * dp)
         c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
 
-        label(c, "PASSED $dodged / $totalWalls", cx, barY + 20f * dp, 11f, 0xFF9FE8D2.toInt())
 
         // dots: ek section ke walls (bahut zyada ho to chhod do)
         val dotY = barY + 32f * dp
@@ -1328,7 +1489,17 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(playBtn, 20f * dp, 20f * dp, fill)
         txt.textSize = 28f * sp * pulse
         txt.color = 0xFF04211C.toInt()
-        c.drawText("PLAY", cx, playBtn.centerY() + 10f * sp, txt)
+        c.drawText("PLAY", cx + 14f * dp, playBtn.centerY() + 10f * sp, txt)
+        // play triangle icon
+        fill.color = 0xFF04211C.toInt()
+        path.reset()
+        val tx = cx - 62f * dp
+        val ty = playBtn.centerY()
+        path.moveTo(tx, ty - 13f * dp)
+        path.lineTo(tx + 22f * dp, ty)
+        path.lineTo(tx, ty + 13f * dp)
+        path.close()
+        c.drawPath(path, fill)
 
         // two small buttons in one row: HOW TO PLAY | SOUND
         val gap = 12f * dp
@@ -1559,9 +1730,32 @@ class GameView(context: Context) : View(context) {
 
         txt.textAlign = Paint.Align.CENTER
         if (levelWon) {
-            txt.textSize = 34f * sp
+            // winning board: panel + trophy + stars
+            val wbTop = chh * 0.10f
+            val wbH = 150f * dp
+            rect.set(cx - 150f * dp, wbTop, cx + 150f * dp, wbTop + wbH)
+            fill.color = 0x1A5EEAD4
+            c.drawRoundRect(rect, 22f * dp, 22f * dp, fill)
+            stroke.color = 0xFF5EEAD4.toInt()
+            stroke.strokeWidth = 2f * dp
+            c.drawRoundRect(rect, 22f * dp, 22f * dp, stroke)
+
+            drawTrophy(c, cx, wbTop + 44f * dp, 26f * dp, 0xFFFFD23F.toInt())
+            txt.textSize = 26f * sp
             txt.color = 0xFF5EEAD4.toInt()
-            c.drawText("LEVEL ${levelIndex + 1} CLEARED!", cx, chh * 0.20f, txt)
+            c.drawText("LEVEL ${levelIndex + 1} CLEARED!", cx, wbTop + 108f * dp, txt)
+
+            // stars: 3 for a clean run, 2 for a few hits, 1 otherwise
+            val stars = when {
+                hits == 0 -> 3
+                maxHits == 0 -> if (hits <= 2) 3 else 2
+                hits <= maxHits / 2 -> 2
+                else -> 1
+            }
+            for (k in 0 until 3) {
+                val sx = cx + (k - 1) * 34f * dp
+                drawStar(c, sx, wbTop + 132f * dp, 12f * dp, 0xFFFFD23F.toInt(), k < stars)
+            }
         } else {
             txt.textSize = 34f * sp
             txt.color = 0xFFFF4D7D.toInt()
@@ -1680,15 +1874,22 @@ class GameView(context: Context) : View(context) {
 
     // ---- level grid --------------------------------------------------------
 
-    private fun levelCellRect(i: Int): RectF {
+    private var levelPage = 0
+    private val PER_PAGE = 20
+    private val prevBtn = RectF()
+    private val nextPageBtn = RectF()
+    private val LEVEL_PAGES = (LEVEL_COUNT + PER_PAGE - 1) / PER_PAGE
+
+    // slot = 0..19 on the current page
+    private fun levelCellRect(slot: Int): RectF {
         val cols = 4
         val pad = 16f * dp
         val gap = 10f * dp
         val gridTop = chh * 0.22f
         val cellW = (cw - pad * 2 - gap * (cols - 1)) / cols
         val cellH = cellW * 1.05f
-        val col = i % cols
-        val row = i / cols
+        val col = slot % cols
+        val row = slot / cols
         val x = pad + col * (cellW + gap)
         val y = gridTop + row * (cellH + gap)
         return RectF(x, y, x + cellW, y + cellH)
@@ -1703,10 +1904,13 @@ class GameView(context: Context) : View(context) {
         c.drawText("SELECT LEVEL", cx, chh * 0.09f, txt)
         txt.textSize = 13f * sp
         txt.color = 0xFF9FE8D2.toInt()
-        c.drawText("${LEVEL_COUNT} levels  -  sabhi unlocked (testing)", cx, chh * 0.13f, txt)
+        c.drawText("page " + (levelPage + 1) + " / " + LEVEL_PAGES + "  -  sabhi unlocked", cx, chh * 0.13f, txt)
 
-        for (i in 0 until LEVEL_COUNT) {
-            val r = levelCellRect(i)
+        val from = levelPage * PER_PAGE
+        for (slot in 0 until PER_PAGE) {
+            val i = from + slot
+            if (i >= LEVEL_COUNT) break
+            val r = levelCellRect(slot)
             val done = prefs.getBoolean("lvl_done_" + i, false)
             val best = prefs.getInt("lvl_best_" + i, -1)
 
@@ -1732,12 +1936,29 @@ class GameView(context: Context) : View(context) {
             }
         }
 
-        backBtn.set(cx - 110f * dp, chh * 0.88f, cx + 110f * dp, chh * 0.88f + 46f * dp)
+        // prev / next page + back
+        val by = chh * 0.86f
+        val bw = 96f * dp
+        val bh = 46f * dp
+        prevBtn.set(cx - bw * 1.5f - 8f * dp, by, cx - bw * 0.5f - 8f * dp, by + bh)
+        nextPageBtn.set(cx + bw * 0.5f + 8f * dp, by, cx + bw * 1.5f + 8f * dp, by + bh)
+        backBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + bh)
+
         fill.color = 0x22FFFFFF
         c.drawRoundRect(backBtn, 14f * dp, 14f * dp, fill)
-        txt.textSize = 16f * sp
+        txt.textSize = 15f * sp
         txt.color = Color.WHITE
-        c.drawText("BACK", cx, backBtn.centerY() + 6f * sp, txt)
+        c.drawText("BACK", backBtn.centerX(), backBtn.centerY() + 5f * sp, txt)
+
+        fill.color = if (levelPage > 0) 0x225EEAD4 else 0x14FFFFFF
+        c.drawRoundRect(prevBtn, 14f * dp, 14f * dp, fill)
+        txt.color = if (levelPage > 0) 0xFF5EEAD4.toInt() else 0x44FFFFFF
+        c.drawText("\u2190", prevBtn.centerX(), prevBtn.centerY() + 6f * sp, txt)
+
+        fill.color = if (levelPage < LEVEL_PAGES - 1) 0x225EEAD4 else 0x14FFFFFF
+        c.drawRoundRect(nextPageBtn, 14f * dp, 14f * dp, fill)
+        txt.color = if (levelPage < LEVEL_PAGES - 1) 0xFF5EEAD4.toInt() else 0x44FFFFFF
+        c.drawText("\u2192", nextPageBtn.centerX(), nextPageBtn.centerY() + 6f * sp, txt)
     }
 
     // ---- limitless: coming soon -------------------------------------------
@@ -1800,8 +2021,10 @@ class GameView(context: Context) : View(context) {
                     if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_LEVELS -> {
-                    for (i in 0 until LEVEL_COUNT) {
-                        if (levelCellRect(i).contains(x, y)) {
+                    for (slot in 0 until PER_PAGE) {
+                        val i = levelPage * PER_PAGE + slot
+                        if (i >= LEVEL_COUNT) break
+                        if (levelCellRect(slot).contains(x, y)) {
                             sfx.tick()
                             sfx.startMusic()
                             startLevel(i)
@@ -1809,6 +2032,8 @@ class GameView(context: Context) : View(context) {
                             return true
                         }
                     }
+                    if (prevBtn.contains(x, y) && levelPage > 0) { sfx.tick(); levelPage--; screenAnim = 0f; return true }
+                    if (nextPageBtn.contains(x, y) && levelPage < LEVEL_PAGES - 1) { sfx.tick(); levelPage++; screenAnim = 0f; return true }
                     if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_MODE); return true }
                 }
                 PHASE_SOON -> {
