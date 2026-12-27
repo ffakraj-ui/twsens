@@ -1,6 +1,7 @@
 package com.tw.dodgewalls
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -20,6 +21,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -99,6 +101,7 @@ class MainActivity : ComponentActivity() {
         setupBack()
         gameView.onStart = { ensureCamera() }
         gameView.onPickPhoto = { try { photoLauncher.launch("image/*") } catch (e: Exception) { Log.w(TAG, "picker failed", e) } }
+        gameView.onExportData = { exportData() }
         // mini preview: invisible (alpha 0) outside the game, never GONE, so the camera surface stays alive
         gameView.onLiveCam = { show ->
             previewView.alpha = if (show) 1f else 0f
@@ -108,6 +111,33 @@ class MainActivity : ComponentActivity() {
 
         // load the face model on a background thread so the first tap is instant
         executor.execute { loadLandmarker() }
+    }
+
+    /** saare run JSONs ko ek file me jodkar share sheet se bhej do */
+    private fun exportData() {
+        try {
+            val dir = java.io.File(filesDir, "data/runs")
+            val files = dir.listFiles()?.sortedBy { it.name } ?: emptyList()
+            if (files.isEmpty()) return
+            val sb = StringBuilder("[\n")
+            files.forEachIndexed { i, f ->
+                sb.append(f.readText())
+                if (i < files.size - 1) sb.append(",\n") else sb.append("\n")
+            }
+            sb.append("]")
+            val out = java.io.File(cacheDir, "dodge_data.json")
+            out.writeText(sb.toString())
+            val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", out)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Dodge the Walls data")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Export data"))
+        } catch (e: Exception) {
+            Log.w(TAG, "export failed", e)
+        }
     }
 
     private fun ensureCamera() {

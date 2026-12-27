@@ -291,6 +291,13 @@ class GameView(context: Context) : View(context) {
     private var breakMode = false
     private var breakAt = 0.0
     private var saveMsg = ""
+    // ---- run data recording (settings toggle, default ON) -------------------
+    private var dataOn = true
+    private val runEvents = ArrayList<String>()
+    private var hintAt = 0.0
+    private var matchedAt = 0.0
+    private var trackedWall: Wall? = null
+    var onExportData: (() -> Unit)? = null
     private var sharePhoto: Bitmap? = null
     private val photoBox = RectF()
     var onPickPhoto: (() -> Unit)? = null
@@ -352,6 +359,7 @@ class GameView(context: Context) : View(context) {
             }
             ed.apply()
         }
+        dataOn = prefs.getBoolean("data", true)
         sensLevel = prefs.getInt("sens", 1)
         vibrateOn = prefs.getBoolean("vibrate", true)
         endlessBest = prefs.getInt("endless_best", -1)
@@ -576,6 +584,7 @@ class GameView(context: Context) : View(context) {
             endlessBestScore = score
             prefs.edit().putInt("endless_best_score", endlessBestScore).apply()
         }
+        writeRunLog(false)
         setPhase(PHASE_OVER)
         nearestWall = null
         sfxEnd()
@@ -605,9 +614,13 @@ class GameView(context: Context) : View(context) {
         streak = 0
         bestStreak = 0
         score = 0
+        playTime = 0.0
+        runEvents.clear()
+        hintAt = 0.0
+        matchedAt = 0.0
+        trackedWall = null
         if (endless) {
             hearts = 10
-            playTime = 0.0
             breakMode = false
             power = -1
             powerTimeLeft = 0.0
@@ -664,8 +677,30 @@ class GameView(context: Context) : View(context) {
 
     private fun inRect(r: FloatArray, x: Float, y: Float) = x > r[0] && x < r[1] && y > r[2] && y < r[3]
 
+    private fun recordEvent(w: Wall, ok: Boolean) {
+        if (!dataOn) return
+        val fw = max(0.05f, faceW)
+        val react = if (matchedAt > 0.0) (matchedAt - hintAt).toInt() else -1
+        runEvents.add(
+            "{\"i\":" + w.index +
+                ",\"k\":" + kindOf(w.index) +
+                ",\"g\":" + w.gap +
+                ",\"a\":" + w.altGap +
+                ",\"lean\":" + round3(sideways / fw) +
+                ",\"thL\":" + round3(leanTh() / fw) +
+                ",\"lift\":" + round3(liftSm) +
+                ",\"thJ\":" + round3(jumpTh()) +
+                ",\"rt\":" + react +
+                ",\"r\":" + (if (ok) 1 else 0) + "}"
+        )
+        if (runEvents.size > 1200) runEvents.removeAt(0)
+    }
+
+    private fun round3(v: Float): Float = kotlin.math.round(v * 1000f) / 1000f
+
     private fun judge(w: Wall) {
         var ok = passes(w)
+        recordEvent(w, ok)
         if (!ok && power == PWR_AUTO) ok = true                            // auto dodge
         if (!ok && power == PWR_RUSH) ok = true                           // rush = koi hit nahi
 
@@ -766,6 +801,53 @@ class GameView(context: Context) : View(context) {
         }
     }
 
+    private fun writeRunLog(won: Boolean) {
+        if (!dataOn) return
+        try {
+            val dir = java.io.File(context.filesDir, "data/runs")
+            if (!dir.exists()) dir.mkdirs()
+            val ts = System.currentTimeMillis()
+            val acc = if (dodged + hits > 0) (dodged * 100f / (dodged + hits)).toInt() else 100
+            val sb = StringBuilder()
+            sb.append("{\"v\":1")
+            sb.append(",\"ts\":").append(ts)
+            sb.append(",\"mode\":\"").append(if (endless) "endless" else "level").append("\"")
+            sb.append(",\"level\":").append(if (endless) 0 else levelIndex + 1)
+            sb.append(",\"won\":").append(if (won) "true" else "false")
+            sb.append(",\"walls\":").append(if (endless) dodged + hits else totalWalls)
+            sb.append(",\"dodged\":").append(dodged)
+            sb.append(",\"hits\":").append(hits)
+            sb.append(",\"hL\":").append(hitsLeft).append(",\"hR\":").append(hitsRight)
+            sb.append(",\"hC\":").append(hitsCenter).append(",\"hJ\":").append(hitsJump)
+            sb.append(",\"streak\":").append(bestStreak)
+            sb.append(",\"score\":").append(score)
+            sb.append(",\"timeMs\":").append((playTime * 1000).toInt())
+            sb.append(",\"acc\":").append(acc)
+            sb.append(",\"events\":[").append(runEvents.joinToString(",")).append("]}")
+            java.io.File(dir, "run_" + ts + ".json").writeText(sb.toString())
+            runEvents.clear()
+            // total data max 10 MB -> purane runs delete
+            val files = dir.listFiles()?.sortedBy { it.name } ?: return
+            var total = files.sumOf { it.length() }
+            val cap = 10L * 1024 * 1024
+            var i = 0
+            while (total > cap && i < files.size - 1) {
+                total -= files[i].length()
+                files[i].delete()
+                i++
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun dataStats(): String {
+        return try {
+            val dir = java.io.File(context.filesDir, "data/runs")
+            val files = dir.listFiles() ?: return "0 runs"
+            val sz = files.sumOf { it.length() }
+            files.size.toString() + " runs  -  " + (sz / 1024) + " KB"
+        } catch (e: Exception) { "0 runs" }
+    }
+
     private fun endGame() {
         setPhase(PHASE_OVER)
         nearestWall = null
@@ -805,6 +887,7 @@ class GameView(context: Context) : View(context) {
             bestHits = hits
             prefs.edit().putInt("best", bestHits).apply()
         }
+        writeRunLog(levelWon)
         sfxEnd()
     }
 
@@ -915,8 +998,8 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun update(dt: Float) {
+        playTime += dt
         if (endless) {
-            playTime += dt
             if (playTime >= 300.0) {
                 breakMode = true
                 breakAt = now
@@ -983,6 +1066,12 @@ class GameView(context: Context) : View(context) {
         var nearest: Wall? = null
         for (w in walls) if (!w.resolved) { nearest = w; break }
         nearestWall = nearest
+        if (nearest != null && nearest !== trackedWall) {
+            trackedWall = nearest
+            hintAt = now
+            matchedAt = 0.0
+        }
+        if (nearest != null && matchedAt == 0.0 && passes(nearest)) matchedAt = now
         reverseNow = nearest != null && isReverse(nearest.index)
 
         if (nearest != null) {
@@ -1986,6 +2075,8 @@ class GameView(context: Context) : View(context) {
     private val settingsBtn = RectF()
     private val levelsCard = RectF()
     private val levelsHomeBtn = RectF()
+    private val dataBtn = RectF()
+    private val exportBtn = RectF()
     private val saveBtn = RectF()
     private val soonCard = RectF()
     private val nextBtn = RectF()
@@ -2190,6 +2281,15 @@ class GameView(context: Context) : View(context) {
         fill.color = Color.WHITE
         c.drawCircle(if (vibrateOn) rVib.right - 30f * dp else rVib.right - 56f * dp, rVib.centerY(), 11f * dp, fill)
 
+        // DATA recording toggle (default ON)
+        val rData = row("DATA", "save run data for tuning (max 10 MB)", dataOn)
+        dataBtn.set(rData)
+        fill.color = if (dataOn) 0xFF5EEAD4.toInt() else 0x44FFFFFF
+        rect.set(rData.right - 70f * dp, rData.centerY() - 14f * dp, rData.right - 16f * dp, rData.centerY() + 14f * dp)
+        c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+        fill.color = Color.WHITE
+        c.drawCircle(if (dataOn) rData.right - 30f * dp else rData.right - 56f * dp, rData.centerY(), 11f * dp, fill)
+
         // SENSITIVITY (3 buttons)
         txt.textAlign = Paint.Align.LEFT
         txt.textSize = 14f * sp
@@ -2244,6 +2344,21 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
         fill.color = Color.WHITE
         c.drawCircle(volBar.left + volBar.width() * volume, volBar.centerY(), 11f * dp, fill)
+
+        // EXPORT DATA (share sheet)
+        exportBtn.set(left, y + 44f * dp, right, y + 44f * dp + 50f * dp)
+        fill.color = 0x1A5EEAD4
+        c.drawRoundRect(exportBtn, 14f * dp, 14f * dp, fill)
+        stroke.color = 0xFF5EEAD4.toInt()
+        stroke.strokeWidth = 1.5f * dp
+        c.drawRoundRect(exportBtn, 14f * dp, 14f * dp, stroke)
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 15f * sp
+        txt.color = 0xFF5EEAD4.toInt()
+        c.drawText("EXPORT DATA", cx, exportBtn.centerY() - 1f * dp, txt)
+        txt.textSize = 10f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText(dataStats(), cx, exportBtn.centerY() + 14f * dp, txt)
 
         drawTopBack(c, settingsBackBtn)
     }
@@ -2864,6 +2979,12 @@ class GameView(context: Context) : View(context) {
                         prefs.edit().putBoolean("vibrate", vibrateOn).apply()
                         sfx.tick(); return true
                     }
+                    if (dataBtn.contains(x, y)) {
+                        dataOn = !dataOn
+                        prefs.edit().putBoolean("data", dataOn).apply()
+                        sfx.tick(); return true
+                    }
+                    if (exportBtn.contains(x, y)) { sfx.tick(); onExportData?.invoke(); return true }
                     if (sensLow.contains(x, y)) { sensLevel = 0; prefs.edit().putInt("sens", 0).apply(); sfx.tick(); return true }
                     if (sensMed.contains(x, y)) { sensLevel = 1; prefs.edit().putInt("sens", 1).apply(); sfx.tick(); return true }
                     if (sensHigh.contains(x, y)) { sensLevel = 2; prefs.edit().putInt("sens", 2).apply(); sfx.tick(); return true }
