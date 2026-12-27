@@ -76,6 +76,12 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
 
         gameView.onStart = { ensureCamera() }
+        // LIVE CAM setting: show / hide the mini camera preview
+        gameView.onLiveCam = { show ->
+            previewView.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        previewView.visibility =
+            if (gameView.isLiveCamOn()) android.view.View.VISIBLE else android.view.View.GONE
 
         // load the face model on a background thread so the first tap is instant
         executor.execute { loadLandmarker() }
