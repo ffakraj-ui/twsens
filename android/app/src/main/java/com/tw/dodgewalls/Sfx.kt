@@ -136,6 +136,13 @@ class Sfx {
     private val bStart by lazy {
         mix(tone(440.0, 0.12, 0.28), tone(660.0, 0.2, 0.30, 660.0, 0.1))
     }
+    private val bPower by lazy {
+        mix(
+            tone(660.0, 0.1, 0.3, 880.0),
+            tone(880.0, 0.12, 0.3, 1100.0, 0.1),
+            tone(1320.0, 0.22, 0.32, 1320.0, 0.2)
+        )
+    }
 
     // ---- background music: a 4 second loop (120 bpm), built once -------
 
@@ -262,5 +269,7 @@ class Sfx {
     fun tick() { play(bTick) }
     fun go() { play(bGo) }
     fun end() { play(bEnd) }
+    fun power() { play(bPower) }
+
     fun start() { play(bStart) }
 }

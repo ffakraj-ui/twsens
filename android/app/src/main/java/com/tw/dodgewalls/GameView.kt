@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -158,6 +159,16 @@ class GameView(context: Context) : View(context) {
     private val HINT_TEXT = arrayOf("LEAN LEFT", "STAY CENTER", "LEAN RIGHT", "JUMP")
     private val HINT_ARROW = arrayOf("\u2190", "\u2022", "\u2192", "\u2191")
 
+    // ---- power-ups (Endless only) ------------------------------------------
+    private val PWR_SHIELD = 0
+    private val PWR_SCORE2 = 1
+    private val PWR_SLOW = 2
+    private val PWR_AUTO = 3
+    private val PWR_RUSH = 4
+    private val PWR_NAMES = arrayOf("SHIELD", "2x SCORE", "SLOW-MO", "AUTO DODGE", "RUSH")
+    private val PWR_SHORT = arrayOf("S", "2x", "SL", "A", "R")
+    private val PWR_COLORS = intArrayOf(0xFF4FC3F7.toInt(), 0xFFFFD23F.toInt(), 0xFFA78BFA.toInt(), 0xFF38FF9A.toInt(), 0xFFFF7A45.toInt())
+
     private class DrawItem {
         var d = 0f
         var wall: Wall? = null
@@ -172,7 +183,8 @@ class GameView(context: Context) : View(context) {
         var movedAt: Double = 0.0,
         var resolved: Boolean = false,
         var hit: Boolean = false,
-        val mul: Float = 1f
+        val mul: Float = 1f,
+        var power: Int = -1
     )
 
     // ---- state -------------------------------------------------------------
@@ -274,6 +286,11 @@ class GameView(context: Context) : View(context) {
     private var saveMsg = ""
     private var saveMsgUntil = 0.0
     private val endlessPlan = ArrayList<Int>()
+    private var power = -1
+    private var powerTimeLeft = 0.0
+    private var powerWallsLeft = 0
+    private var powerNextAt = 30
+    private var powerSpeedMul = 1f
 
     // ---- view size / projection --------------------------------------------
 
@@ -414,6 +431,10 @@ class GameView(context: Context) : View(context) {
     private fun currentSpeed(): Float {
         // level 30 ke baad hit par 3 walls tak speed thodi kam
         val slowMul = if (slowWallsLeft > 0) 0.78f else 1f
+        if (endless) {
+            for (w in walls) if (!w.resolved) return speedNow() * w.mul * powerSpeedMul
+            return speedNow() * powerSpeedMul
+        }
         for (w in walls) if (!w.resolved) return speedNow() * w.mul * slowMul
         return speedNow() * slowMul
     }
@@ -433,7 +454,38 @@ class GameView(context: Context) : View(context) {
     private fun spawnWall(index: Int, dist: Float = Z_FAR) {
         val prev = if (walls.isNotEmpty()) walls[walls.size - 1].gap else -1
         val mul = if (isSuperFast(index)) SUPER_FAST_MIN + Random.nextFloat() * (SUPER_FAST_MAX - SUPER_FAST_MIN) else 1f
-        walls.add(Wall(index, camZ + dist, pickGap(index, prev), mul = mul))
+        val w = Wall(index, camZ + dist, pickGap(index, prev), mul = mul)
+        // power-up icon: ek time par sirf ek, aur pichhle ke baad 85-300 walls
+        if (endless && power < 0 && index >= powerNextAt && walls.none { it.power >= 0 }) {
+            w.power = Random.nextInt(5)
+            powerNextAt = index + 400
+        }
+        walls.add(w)
+    }
+
+    private fun activatePower(kind: Int) {
+        power = kind
+        powerWallsLeft = 0
+        powerTimeLeft = 0.0
+        when (kind) {
+            PWR_SHIELD -> powerTimeLeft = 30.0
+            PWR_SCORE2 -> powerTimeLeft = 15.0
+            PWR_SLOW -> powerTimeLeft = 15.0
+            PWR_AUTO -> powerWallsLeft = 30
+            PWR_RUSH -> powerTimeLeft = 10.0
+        }
+        msgText = PWR_NAMES[kind] + "!"
+        msgUntil = now + 700.0
+        sfx.power()
+        spawnBurst(cx, chh * 0.52f, PWR_COLORS[kind], 18)
+    }
+
+    private fun endPower() {
+        power = -1
+        powerTimeLeft = 0.0
+        powerWallsLeft = 0
+        // agla power-up kam se kam 85 walls baad, zyada se zyada 300 ke andar
+        powerNextAt = dodged + 85 + Random.nextInt(0, 140)
     }
 
     private fun startEndless() {
@@ -443,6 +495,11 @@ class GameView(context: Context) : View(context) {
         maxHits = 0
         endlessPlan.clear()
         extendEndlessPlan()
+        power = -1
+        powerTimeLeft = 0.0
+        powerWallsLeft = 0
+        powerSpeedMul = 1f
+        powerNextAt = 18 + Random.nextInt(0, 20)
         resetGame()
         setPhase(PHASE_COUNT)
         countdownAt = now
@@ -492,6 +549,10 @@ class GameView(context: Context) : View(context) {
             score = 0
             playTime = 0.0
             breakMode = false
+            power = -1
+            powerTimeLeft = 0.0
+            powerWallsLeft = 0
+            powerSpeedMul = 1f
         }
         hitsLeft = 0
         hitsRight = 0
@@ -533,12 +594,25 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun judge(w: Wall) {
-        if (inGap(w.gap, w.index)) {
+        var ok = inGap(w.gap, w.index)
+        if (!ok && power == PWR_AUTO && powerWallsLeft > 0) ok = true     // auto dodge
+        if (!ok && power == PWR_RUSH) ok = true                           // rush = koi hit nahi
+
+        if (ok) {
             dodged++
-            streak++
-            if (streak > bestStreak) bestStreak = streak
+            // auto dodge aur rush ke dauran combo nahi badhta
+            val noCombo = (power == PWR_AUTO || power == PWR_RUSH)
+            if (!noCombo) {
+                streak++
+                if (streak > bestStreak) bestStreak = streak
+            }
             passPulse = 1f
             sfxPass()
+            // power-up icon isi gap me tha to turant activate
+            if (w.power >= 0) {
+                activatePower(w.power)
+                w.power = -1
+            }
             if (endless) {
                 val mult = when {
                     streak >= 50 -> 5
@@ -546,9 +620,12 @@ class GameView(context: Context) : View(context) {
                     streak >= 10 -> 2
                     else -> 1
                 }
-                score += 10 * mult
+                var pts = 10 * mult
+                if (power == PWR_SCORE2) pts *= 2
+                if (power == PWR_RUSH) pts *= 3
                 val k = kindOf(w.index)
-                if (k == KIND_FAST || k == KIND_REVERSE) score += 5
+                if (k == KIND_FAST || k == KIND_REVERSE) pts += 5
+                score += pts
                 if (dodged % 100 == 0) {
                     score += 500
                     if (hearts < 10) hearts++ else score += 1000
@@ -567,6 +644,19 @@ class GameView(context: Context) : View(context) {
                 msgUntil = now + 500.0
             }
         } else {
+            // icon miss ho gaya -> 300 walls ke andar dobara aayega
+            if (w.power >= 0) {
+                w.power = -1
+                powerNextAt = w.index + 10 + Random.nextInt(0, 40)
+            }
+            // shield: ek hit maaf
+            if (power == PWR_SHIELD) {
+                endPower()
+                hitFlash = 0.5f
+                msgText = "SHIELD SAVED YOU"
+                msgUntil = now + 700.0
+                return
+            }
             hits++
             streak = 0
             if (endless) {
@@ -591,6 +681,10 @@ class GameView(context: Context) : View(context) {
             if (maxHits > 0 && hits > maxHits) {
                 endGame()
             }
+        }
+        if (power == PWR_AUTO) {
+            powerWallsLeft--
+            if (powerWallsLeft <= 0) endPower()
         }
     }
 
@@ -729,6 +823,17 @@ class GameView(context: Context) : View(context) {
                 setPhase(PHASE_PAUSE)
                 return
             }
+            // power-up timers (pause me update nahi chalta, isliye timer bhi ruk jata hai)
+            if (power >= 0 && power != PWR_AUTO) {
+                powerTimeLeft -= dt
+                if (powerTimeLeft <= 0.0) endPower()
+            }
+            val targetMul = when (power) {
+                PWR_SLOW -> 0.55f
+                PWR_RUSH -> 1.35f
+                else -> 1f
+            }
+            powerSpeedMul += (targetMul - powerSpeedMul) * min(1f, dt * 2.5f)
         }
         // naya challenge aane wala ho to us doori me speed slow
         var slow = 1f
@@ -802,7 +907,7 @@ class GameView(context: Context) : View(context) {
         if (on == reverseShown) return
         reverseShown = on
         if (on) {
-            msgText = "REVERSE!"
+            msgText = "INVERT!"
             msgUntil = now + 900.0
             sfxLevel()
         }
@@ -1010,6 +1115,41 @@ class GameView(context: Context) : View(context) {
             c.drawCircle(p.x, p.y, 3f * dp + 5f * dp * (p.life / p.max), fill)
         }
         fill.alpha = 255
+
+        // active power-up effects
+        if (endless && power >= 0) {
+            when (power) {
+                PWR_SLOW -> {
+                    fill.color = 0x330066FF
+                    c.drawRect(0f, 0f, cw, chh, fill)
+                }
+                PWR_RUSH -> {
+                    fill.color = 0x22FF7A45
+                    c.drawRect(0f, 0f, cw, chh, fill)
+                    // speed lines
+                    stroke.color = 0xCCFFFFFF.toInt()
+                    stroke.strokeWidth = 2f * dp
+                    val t = (now / 1000.0).toFloat()
+                    for (i in 0 until 12) {
+                        val a = (i * 30f + t * 90f) * 0.0174533f
+                        val r0 = min(cw, chh) * (0.35f + 0.05f * sin(t * 9f + i))
+                        val r1 = r0 + min(cw, chh) * 0.18f
+                        c.drawLine(cx + cos(a) * r0, cy + sin(a) * r0, cx + cos(a) * r1, cy + sin(a) * r1, stroke)
+                    }
+                }
+                PWR_SHIELD -> {
+                    stroke.color = 0xFF4FC3F7.toInt()
+                    stroke.alpha = 110 + (40 * sin(now / 180.0)).toInt()
+                    stroke.strokeWidth = 5f * dp
+                    c.drawCircle(cx, chh * 0.56f, min(cw, chh) * 0.40f, stroke)
+                    stroke.alpha = 255
+                }
+                PWR_AUTO -> {
+                    fill.color = 0x2238FF9A
+                    c.drawRect(0f, 0f, cw, chh, fill)
+                }
+            }
+        }
 
         // red vignette when you get hit
         if (hitFlash > 0.01f) {
@@ -1379,7 +1519,27 @@ class GameView(context: Context) : View(context) {
         stroke.strokeWidth = max(1f, 8f / d)
         c.drawRect(px(-W, d), py(-H, d), px(W, d), py(H, d), stroke)
         stroke.alpha = 255
-    }
+    
+        // power-up icon inside the gap
+        if (w.power >= 0) {
+            val gx = (g[0] + g[1]) / 2f
+            val gy = (g[2] + g[3]) / 2f
+            val sx = px(gx, d)
+            val sy = py(gy, d)
+            val rad = 0.24f * pz(d)
+            if (rad > 6f * dp) {
+                val pulse = 1f + 0.08f * sin(now / 140.0).toFloat()
+                fill.color = PWR_COLORS[w.power]
+                c.drawCircle(sx, sy, rad * pulse, fill)
+                fill.color = 0x33000000
+                c.drawCircle(sx, sy, rad * 0.78f * pulse, fill)
+                txt.textAlign = Paint.Align.CENTER
+                txt.textSize = rad * 0.85f
+                txt.color = Color.WHITE
+                c.drawText(PWR_SHORT[w.power], sx, sy + rad * 0.3f, txt)
+            }
+        }
+}
 
     // ---- HUD ---------------------------------------------------------------
 
@@ -1409,7 +1569,7 @@ class GameView(context: Context) : View(context) {
         fill.color = 0x1A5EEAD4
         rect.set(cx - chipW / 2f, 8f * dp, cx + chipW / 2f, 32f * dp)
         c.drawRoundRect(rect, 12f * dp, 12f * dp, fill)
-        label(c, if (endless) "LIMITLESS" else "LEVEL ${levelIndex + 1}", cx, 26f * dp, 12f, 0xFF5EEAD4.toInt())
+        label(c, if (endless) "ENDLESS" else "LEVEL ${levelIndex + 1}", cx, 26f * dp, 12f, 0xFF5EEAD4.toInt())
 
         // right: hearts (endless) or hit counter (levels)
         if (endless) {
@@ -1489,7 +1649,7 @@ class GameView(context: Context) : View(context) {
 
         // section header (small, persistent)
         if (levelShown >= 0) {
-            val nm = if (endless) (if (levelShown == 0) "LIMITLESS" else SECTION_SUBS[levelShown])
+            val nm = if (endless) (if (levelShown == 0) "ENDLESS" else SECTION_SUBS[levelShown])
                      else (if (levelShown == 0) "LEVEL " + (levelIndex + 1) else SECTION_SUBS[levelShown])
             label(c, nm, cx, youY + 34f * dp, 13f, 0xFFFFFFFF.toInt())
             if (levelShown != 0) label(c, SECTION_SUBS[levelShown], cx, youY + 56f * dp, 21f, THEME_HEAD[levelShown])
@@ -1500,7 +1660,15 @@ class GameView(context: Context) : View(context) {
             val nw = nearestWall
             val nd = if (nw != null) nw.worldZ - camZ else 99f
             val p = ((14f - nd) / (14f - HIT_Z)).coerceIn(0f, 1f)
-            val hintCol = when (hintShown) {
+            // invert walls: gap waisa hi hai, par lean ulta karna hai
+            val shown = if (reverseShown) {
+                when (hintShown) {
+                    GAP_LEFT -> GAP_RIGHT
+                    GAP_RIGHT -> GAP_LEFT
+                    else -> hintShown
+                }
+            } else hintShown
+            val hintCol = when (shown) {
                 GAP_CENTER -> 0xFFCFE9FF.toInt()
                 GAP_JUMP -> 0xFF8EF7C4.toInt()
                 else -> 0xFFFFD23F.toInt()
@@ -1509,9 +1677,9 @@ class GameView(context: Context) : View(context) {
             txt.textAlign = Paint.Align.CENTER
             txt.textSize = 34f * sp
             txt.color = hintCol
-            c.drawText(HINT_TEXT[hintShown], cx + 18f * dp, hy, txt)
+            c.drawText(HINT_TEXT[shown], cx + 18f * dp, hy, txt)
             txt.textSize = 46f * sp
-            c.drawText(HINT_ARROW[hintShown], cx - 105f * dp, hy, txt)
+            c.drawText(HINT_ARROW[shown], cx - 105f * dp, hy, txt)
 
             val bw = cw * 0.58f
             val by = hy + 14f * dp
@@ -1535,6 +1703,20 @@ class GameView(context: Context) : View(context) {
         label(c, if (faceSeen) "FACE" else "NO FACE", cw - 32f * dp, top + 30f * dp, 10f,
             if (faceSeen) 0xFF38FF9A.toInt() else 0xFFFF4D7D.toInt(), Paint.Align.RIGHT)
 
+        // active power-up chip (blinks 3 sec before it ends)
+        if (endless && power >= 0 && phase == PHASE_PLAY) {
+            val left = if (power == PWR_AUTO) powerWallsLeft.toFloat() else powerTimeLeft.toFloat()
+            val blink = left <= 3f && ((now / 180).toInt() % 2 == 0)
+            if (!blink) {
+                val txtLeft = if (power == PWR_AUTO) "$powerWallsLeft W" else ceil(powerTimeLeft).toInt().toString() + "s"
+                val chipW = 150f * dp
+                fill.color = 0x33FFFFFF
+                rect.set(cx - chipW / 2f, 36f * dp, cx + chipW / 2f, 60f * dp)
+                c.drawRoundRect(rect, 12f * dp, 12f * dp, fill)
+                label(c, PWR_NAMES[power] + "  " + txtLeft, cx, 53f * dp, 12f, PWR_COLORS[power])
+            }
+        }
+
         // streak chip
         if (streak >= 3 && phase == PHASE_PLAY) {
             label(c, "STREAK $streak", cw - 16f * dp, top + 62f * dp, 14f, 0xFFFFD23F.toInt(), Paint.Align.RIGHT)
@@ -1542,7 +1724,7 @@ class GameView(context: Context) : View(context) {
 
         // reverse tag
         if (reverseShown) {
-            label(c, "REVERSE!  left \u2194 right", cx, chh * 0.70f, 15f, 0xFFFF5D7A.toInt())
+            label(c, "INVERT!  controls flipped", cx, chh * 0.70f, 15f, 0xFFFF5D7A.toInt())
         }
     }
 
@@ -2237,7 +2419,7 @@ class GameView(context: Context) : View(context) {
 
         txt.textSize = 36f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText("LIMITLESS", cx, y2 + 78f * dp, txt)
+        c.drawText("ENDLESS", cx, y2 + 78f * dp, txt)
         txt.textSize = 14f * sp
         txt.color = 0xFFB8D6C8.toInt()
         c.drawText("endless walls  -  no limit", cx, y2 + 112f * dp, txt)
@@ -2388,7 +2570,7 @@ class GameView(context: Context) : View(context) {
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 40f * sp
         txt.color = Color.WHITE
-        c.drawText("LIMITLESS", cx, chh * 0.36f, txt)
+        c.drawText("ENDLESS", cx, chh * 0.36f, txt)
         txt.textSize = 26f * sp
         txt.color = 0xFFFFD23F.toInt()
         c.drawText("COMING SOON", cx, chh * 0.36f + 44f * sp, txt)
