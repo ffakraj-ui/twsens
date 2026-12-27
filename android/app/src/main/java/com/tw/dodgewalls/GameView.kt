@@ -78,15 +78,15 @@ class GameView(context: Context) : View(context) {
     private class LevelSpec(val walls: Int, val moves: Int, val fast: Int, val reverse: Int, val maxHits: Int)
 
     private val LEVELS = arrayOf(
-        LevelSpec(20, 0, 0, 0, 0),
-        LevelSpec(30, 14, 0, 0, 0),
-        LevelSpec(40, 16, 0, 0, 0),
-        LevelSpec(50, 14, 10, 0, 0),
-        LevelSpec(50, 14, 5, 5, 0),
-        LevelSpec(70, 24, 10, 0, 0),
-        LevelSpec(80, 24, 20, 5, 0),
-        LevelSpec(80, 24, 20, 10, 0),
-        LevelSpec(100, 26, 20, 10, 0),
+        LevelSpec(20, 0, 0, 0, 15),
+        LevelSpec(30, 14, 0, 0, 14),
+        LevelSpec(40, 16, 0, 0, 13),
+        LevelSpec(50, 14, 10, 0, 12),
+        LevelSpec(50, 14, 5, 5, 11),
+        LevelSpec(70, 24, 10, 0, 10),
+        LevelSpec(80, 24, 20, 5, 9),
+        LevelSpec(80, 24, 20, 10, 7),
+        LevelSpec(100, 26, 20, 10, 6),
         LevelSpec(100, 26, 30, 0, 5),
         LevelSpec(110, 28, 32, 5, 5),
         LevelSpec(120, 30, 35, 5, 6),
@@ -129,6 +129,18 @@ class GameView(context: Context) : View(context) {
     private val SECTION_SUBS = arrayOf("DODGE THE WALLS", "SUPER FAST!", "THE GAP MOVES!", "REVERSE!")
     private val THEME_RING = arrayOf(intArrayOf(80, 255, 170), intArrayOf(80, 200, 255), intArrayOf(170, 120, 255), intArrayOf(190, 150, 255))
     private val THEME_HEAD = intArrayOf(0xFF8ef7c4.toInt(), 0xFF3ec8ff.toInt(), 0xFFa78bfa.toInt(), 0xFFffd23f.toInt())
+
+    // 4 worlds x 4 sections ke ring colours (neon / lava / space / ice)
+    private val WORLD_RING = arrayOf(
+        arrayOf(intArrayOf(80, 255, 170), intArrayOf(80, 200, 255), intArrayOf(170, 120, 255), intArrayOf(190, 150, 255)),
+        arrayOf(intArrayOf(255, 140, 60), intArrayOf(255, 180, 80), intArrayOf(255, 90, 60), intArrayOf(255, 210, 90)),
+        arrayOf(intArrayOf(150, 120, 255), intArrayOf(120, 180, 255), intArrayOf(200, 120, 255), intArrayOf(255, 150, 220)),
+        arrayOf(intArrayOf(140, 230, 255), intArrayOf(190, 240, 255), intArrayOf(120, 200, 255), intArrayOf(230, 250, 255))
+    )
+
+    private fun worldIndex(): Int = (levelIndex / 10).coerceIn(0, 3)
+
+    private fun ringTheme(): IntArray = WORLD_RING[worldIndex()][curLevel()]
     private val HINT_TEXT = arrayOf("LEAN LEFT", "STAY CENTER", "LEAN RIGHT", "JUMP")
     private val HINT_ARROW = arrayOf("\u2190", "\u2022", "\u2192", "\u2191")
 
@@ -188,6 +200,7 @@ class GameView(context: Context) : View(context) {
     private var soundOn = true
     private var liveCam = true
     private var volume = 1f
+    private var musicVol = 1f
 
     /** tells the activity to show / hide the mini camera preview */
     var onLiveCam: ((Boolean) -> Unit)? = null
@@ -224,6 +237,20 @@ class GameView(context: Context) : View(context) {
     private var calibSy = 0f
     private var calibN = 0
     private var faceSeen = false
+    private var faceW = 0.2f
+    private var baseFaceW = 0f
+    private var lastFaceAt = 0.0
+    private var autoPaused = false
+    private var cameraDenied = false
+    private var sensLevel = 1              // 0 low, 1 medium, 2 high
+    private var vibrateOn = true
+    private var bestStreak = 0
+    private var hitsLeft = 0
+    private var hitsRight = 0
+    private var hitsCenter = 0
+    private var hitsJump = 0
+    private var endless = false
+    private var endlessBest = -1
 
     // ---- view size / projection --------------------------------------------
 
@@ -257,7 +284,12 @@ class GameView(context: Context) : View(context) {
         liveCam = prefs.getBoolean("livecam", true)
         volume = prefs.getFloat("volume", 1f)
         sfx.volume = volume
+        musicVol = prefs.getFloat("musicvol", 1f)
+        sfx.musicVolume = musicVol
         sfx.enabled = soundOn
+        sensLevel = prefs.getInt("sens", 1)
+        vibrateOn = prefs.getBoolean("vibrate", true)
+        endlessBest = prefs.getInt("endless_best", -1)
     }
 
     private fun sfxPass() { sfx.pass() }
@@ -303,6 +335,14 @@ class GameView(context: Context) : View(context) {
     // ---- rules -------------------------------------------------------------
 
     private fun kindOf(index: Int): Int {
+        if (endless) {
+            return when {
+                index % 19 == 0 -> KIND_REVERSE
+                index % 12 == 0 -> KIND_MOVE
+                index % 7 == 0 -> KIND_FAST
+                else -> KIND_NORMAL
+            }
+        }
         val sp = LEVELS[levelIndex]
         val normal = sp.walls - sp.moves - sp.fast - sp.reverse
         return when {
@@ -318,6 +358,10 @@ class GameView(context: Context) : View(context) {
     private fun curLevel() = if (levelShown >= 0) levelShown else 0
 
     private fun speedNow(): Float {
+        if (endless) {
+            val gain = min(SPEED_MAX_GAIN, dodged * 0.004f)
+            return SPEED_BASE * (1f + gain)
+        }
         val step = max(1f, totalWalls * 0.05f)
         val steps = (dodged / step).toInt()
         val gain = min(SPEED_MAX_GAIN, steps * 0.01f)
@@ -350,7 +394,29 @@ class GameView(context: Context) : View(context) {
         walls.add(Wall(index, camZ + dist, pickGap(index, prev), mul = mul))
     }
 
+    private fun startEndless() {
+        endless = true
+        levelIndex = 0
+        totalWalls = 1_000_000
+        maxHits = 0
+        resetGame()
+        setPhase(PHASE_COUNT)
+        countdownAt = now
+    }
+
+    private fun finishEndless() {
+        levelWon = false
+        if (dodged > endlessBest) {
+            endlessBest = dodged
+            prefs.edit().putInt("endless_best", endlessBest).apply()
+        }
+        phase = PHASE_OVER
+        nearestWall = null
+        sfxEnd()
+    }
+
     private fun startLevel(idx: Int) {
+        endless = false
         levelIndex = max(0, min(LEVEL_COUNT - 1, idx))
         val sp = LEVELS[levelIndex]
         totalWalls = sp.walls
@@ -372,6 +438,12 @@ class GameView(context: Context) : View(context) {
         nearestWall = null
         reverseNow = false
         streak = 0
+        bestStreak = 0
+        hitsLeft = 0
+        hitsRight = 0
+        hitsCenter = 0
+        hitsJump = 0
+        slowWallsLeft = 0
         newBest = false
         particles.clear()
         hitFlash = 0f
@@ -380,6 +452,21 @@ class GameView(context: Context) : View(context) {
     }
 
     private val CENTER_TOL = LEAN_TH * 1.6f
+
+    private fun sensMul(): Float = when (sensLevel) {
+        0 -> 1.45f
+        2 -> 0.72f
+        else -> 1f
+    }
+
+    // face chhota (dur) ya bada (paas) hone par bhi control same lage
+    private fun faceScale(): Float {
+        if (baseFaceW < 0.01f || faceW < 0.01f) return 1f
+        return (faceW / baseFaceW).coerceIn(0.55f, 1.8f)
+    }
+
+    private fun leanTh(): Float = LEAN_TH * sensMul() * faceScale()
+    private fun jumpTh(): Float = JUMP_TH * sensMul() * faceScale()
 
     private fun inGap(gap: Int, index: Int): Boolean {
         val l = if (isReverse(index)) -lean else lean
@@ -396,6 +483,7 @@ class GameView(context: Context) : View(context) {
         if (inGap(w.gap, w.index)) {
             dodged++
             streak++
+            if (streak > bestStreak) bestStreak = streak
             passPulse = 1f
             sfxPass()
             spawnBurst(cx, chh * 0.52f, 0xFF5EEAD4.toInt(), 12)
@@ -403,15 +491,26 @@ class GameView(context: Context) : View(context) {
                 msgText = "STREAK $streak"
                 msgUntil = now + 600.0
             }
+            // bilkul wall ke paas se nikla -> CLOSE!
+            if (w.gap != GAP_JUMP && abs(sideways) < leanTh() * 1.15f) {
+                msgText = "CLOSE!"
+                msgUntil = now + 500.0
+            }
         } else {
             hits++
             streak = 0
+            when (w.gap) {
+                GAP_LEFT -> hitsLeft++
+                GAP_RIGHT -> hitsRight++
+                GAP_JUMP -> hitsJump++
+                else -> hitsCenter++
+            }
             if (levelIndex >= 29) slowWallsLeft = 3     // level 30+: hit ke baad 3 walls slow
             w.hit = true
             shake = 1f
             hitFlash = 1f
             sfxHit()
-            vibrate()
+            if (vibrateOn) vibrate()
             msgText = "HIT!"
             msgUntil = now + 450.0
             // hits limit cross hote hi level khatam
@@ -447,7 +546,7 @@ class GameView(context: Context) : View(context) {
             if (prev < 0 || hits < prev) prefs.edit().putInt(key, hits).apply()
             prefs.edit().putBoolean("lvl_done_" + levelIndex, true).apply()
         }
-        newBest = bestHits < 0 || hits < bestHits
+        newBest = levelWon && (bestHits < 0 || hits < bestHits)
         if (newBest) {
             bestHits = hits
             prefs.edit().putInt("best", bestHits).apply()
@@ -457,17 +556,22 @@ class GameView(context: Context) : View(context) {
 
     // ---- head input (from MainActivity) ------------------------------------
 
-    fun onFace(x: Float, y: Float) {
+    fun onFace(x: Float, y: Float, w: Float) {
         faceSeen = true
+        faceW = w
+        lastFaceAt = now
+        cameraDenied = false
         if (phase == PHASE_CALIB) {
             if (calibStart == 0.0) calibStart = now
             calibSx += x
             calibSy += y
             calibN++
+            if (calibN == 1) baseFaceW = w
             if (now - calibStart >= CALIB_MS && calibN >= 3) {
                 baseX = calibSx / calibN
                 baseY = calibSy / calibN
-                phase = PHASE_COUNT
+                baseFaceW = w
+                setPhase(PHASE_COUNT)
                 countdownAt = now
             }
         } else if (phase == PHASE_PLAY || phase == PHASE_OVER) {
@@ -479,14 +583,20 @@ class GameView(context: Context) : View(context) {
         faceSeen = false
     }
 
+    fun onCameraDenied() {
+        cameraDenied = true
+        faceSeen = false
+    }
+
     private fun readHead(hx: Float, hy: Float) {
         headX = hx
         headY = hy
         val dx = headX - baseX
         val raw = -dx
+        val lt = leanTh()
         lean = when {
-            raw > LEAN_TH * 0.55f -> 1
-            raw < -LEAN_TH * 0.55f -> -1
+            raw > lt * 0.55f -> 1
+            raw < -lt * 0.55f -> -1
             else -> 0
         }
         val lift = baseY - headY
@@ -497,13 +607,13 @@ class GameView(context: Context) : View(context) {
         if (up) {
             if (now - upAt > JUMP_MS) up = false
         } else if (jumpArmed) {
-            if (liftSm > JUMP_TH) {
+            if (liftSm > jumpTh()) {
                 up = true
                 upAt = now
                 jumpArmed = false
                 sfxJump()
             }
-        } else if (liftSm < JUMP_TH * 0.45f) {
+        } else if (liftSm < jumpTh() * 0.45f) {
             jumpArmed = true
         }
 
@@ -689,9 +799,19 @@ class GameView(context: Context) : View(context) {
             val left = ceil(COUNTDOWN_S - (t - countdownAt) / 1000.0).toInt()
             if (left <= 0) {
                 setPhase(PHASE_PLAY)
+                lastFaceAt = now          // auto-pause turant na ho
                 levelShown = 0
                 sfxGo()
             }
+        }
+        if (phase == PHASE_PLAY && now - lastFaceAt > 1200.0) {
+            autoPaused = true
+            setPhase(PHASE_PAUSE)
+        }
+        if (phase == PHASE_PAUSE && autoPaused && faceSeen && now - lastFaceAt < 400.0) {
+            autoPaused = false
+            setPhase(PHASE_COUNT)
+            countdownAt = now
         }
         if (phase == PHASE_PLAY) update(dt)
 
@@ -954,7 +1074,7 @@ class GameView(context: Context) : View(context) {
     private fun drawCorridor(c: Canvas) {
         val nz = 0.4f
         val fz = 60f
-        val th = THEME_RING[curLevel()]
+        val th = ringTheme()
         val r = th[0]; val g2 = th[1]; val b = th[2]
 
         // floor
@@ -1038,8 +1158,9 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawRing(c: Canvas, d: Float) {
-        val th = THEME_RING[curLevel()]
-        val alpha = max(0.06f, min(0.75f, 1.35f - d / 16f))
+        val th = ringTheme()
+        val boost = 1f + min(streak, 25) * 0.02f
+        val alpha = max(0.06f, min(1f, (1.35f - d / 16f) * boost))
         stroke.color = Color.rgb(th[0], th[1], th[2])
         stroke.alpha = (alpha * 255).toInt()
         stroke.strokeWidth = max(1.2f, 9f / d)
@@ -1187,7 +1308,7 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(rect, 10f * dp, 10f * dp, fill)
         label(c, "LEVEL ${levelIndex + 1}", 16f * dp + 46f * dp, top - 1f * dp, 12f, 0xFF5EEAD4.toInt())
 
-        label(c, "${min(dodged + hits + 1, totalWalls)} / $totalWalls", cw - 16f * dp, top - 1f * dp, 13f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
+        label(c, if (endless) "WALL " + (dodged + hits + 1) else "${min(dodged + hits + 1, totalWalls)} / $totalWalls", cw - 16f * dp, top - 1f * dp, 13f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
 
         // hearts (hits) next to the counter
         val hx = cw - 16f * dp - 74f * dp
@@ -1208,26 +1329,28 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
 
 
-        // dots: ek section ke walls (bahut zyada ho to chhod do)
+        // dots: ek section ke walls (bahut zyada ho to chhod do; endless me nahi)
         val dotY = barY + 32f * dp
-        val secKind = curLevel()
-        var from = 1
-        var to = totalWalls
-        for (i in 1..totalWalls) {
-            if (kindOf(i) == secKind) { from = i; break }
-        }
-        for (i in totalWalls downTo 1) {
-            if (kindOf(i) == secKind) { to = i; break }
-        }
-        val n = to - from + 1
-        if (n in 1..44) {
-            val gapDot = min(11f * dp, (cw - 40f * dp) / n)
-            val totalW = n * gapDot
-            var dx = cx - totalW / 2f + gapDot / 2f
-            for (i in from..to) {
-                fill.color = if (i <= dodged + hits) 0xFFFFD23F.toInt() else 0x2EFFFFFF
-                c.drawCircle(dx, dotY, 3.2f * dp, fill)
-                dx += gapDot
+        if (!endless) {
+            val secKind = curLevel()
+            var from = 1
+            var to = totalWalls
+            for (i in 1..totalWalls) {
+                if (kindOf(i) == secKind) { from = i; break }
+            }
+            for (i in totalWalls downTo 1) {
+                if (kindOf(i) == secKind) { to = i; break }
+            }
+            val n = to - from + 1
+            if (n in 1..44) {
+                val gapDot = min(11f * dp, (cw - 40f * dp) / n)
+                val totalW = n * gapDot
+                var dx = cx - totalW / 2f + gapDot / 2f
+                for (i in from..to) {
+                    fill.color = if (i <= dodged + hits) 0xFFFFD23F.toInt() else 0x2EFFFFFF
+                    c.drawCircle(dx, dotY, 3.2f * dp, fill)
+                    dx += gapDot
+                }
             }
         }
 
@@ -1294,6 +1417,8 @@ class GameView(context: Context) : View(context) {
 
         if (!faceSeen && phase == PHASE_PLAY) {
             label(c, "Show your face to the camera", cx, chh * 0.66f, 15f, 0xFFFFD23F.toInt())
+        } else if (faceSeen && faceW < 0.11f && phase == PHASE_PLAY) {
+            label(c, "Move closer to the camera", cx, chh * 0.66f, 15f, 0xFFFFD23F.toInt())
         }
 
         // pause button (bottom-left) while playing
@@ -1345,7 +1470,14 @@ class GameView(context: Context) : View(context) {
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 20f * sp
         txt.color = Color.WHITE
-        if (faceSeen) {
+        if (cameraDenied) {
+            txt.textSize = 22f * sp
+            txt.color = 0xFFFF7A95.toInt()
+            c.drawText("CAMERA PERMISSION CHAHIYE", cx, chh * 0.42f, txt)
+            txt.textSize = 14f * sp
+            txt.color = 0xFFB8D6C8.toInt()
+            c.drawText("Settings me jaakar camera allow karo", cx, chh * 0.42f + 30f * sp, txt)
+        } else if (faceSeen) {
             val left = ceil((CALIB_MS - (now - calibStart)) / 1000.0).toInt().coerceAtLeast(1)
             txt.textSize = 64f * sp
             c.drawText(left.toString(), cx, chh * 0.46f, txt)
@@ -1354,6 +1486,14 @@ class GameView(context: Context) : View(context) {
         } else {
             c.drawText("Look straight at the camera...", cx, chh * 0.46f, txt)
         }
+
+        // back button (calibration se nikalne ke liye)
+        calibBackBtn.set(cx - 100f * dp, chh * 0.82f, cx + 100f * dp, chh * 0.82f + 46f * dp)
+        fill.color = 0x22FFFFFF
+        c.drawRoundRect(calibBackBtn, 14f * dp, 14f * dp, fill)
+        txt.textSize = 15f * sp
+        txt.color = Color.WHITE
+        c.drawText("BACK", cx, calibBackBtn.centerY() + 5f * sp, txt)
     }
 
     private fun drawCountdown(c: Canvas) {
@@ -1379,6 +1519,14 @@ class GameView(context: Context) : View(context) {
     private val nextBtn = RectF()
     private val levelsBtn = RectF()
     private val volBar = RectF()
+    private val volBar2 = RectF()
+    private val calibBackBtn = RectF()
+    private val recalBtn = RectF()
+    private val sensLow = RectF()
+    private val sensMed = RectF()
+    private val sensHigh = RectF()
+    private val vibBtn = RectF()
+    private val endRunBtn = RectF()
     private val liveCamBtn = RectF()
     private val soundBtn2 = RectF()
     private val settingsBackBtn = RectF()
@@ -1549,90 +1697,123 @@ class GameView(context: Context) : View(context) {
         screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 30f * sp
+        txt.textSize = 28f * sp
         txt.color = Color.WHITE
-        c.drawText("SETTINGS", cx, chh * 0.16f, txt)
+        c.drawText("SETTINGS", cx, chh * 0.10f, txt)
 
-        val rowW = 280f * dp
-        val rowH = 72f * dp
+        val rowW = 290f * dp
+        val left = cx - rowW / 2f
+        val right = cx + rowW / 2f
+        var y = chh * 0.16f
+        val rowH = 58f * dp
+        val gap = 12f * dp
 
-        // LIVE CAM row
-        liveCamBtn.set(cx - rowW / 2f, chh * 0.28f, cx + rowW / 2f, chh * 0.28f + rowH)
-        fill.color = 0x1AFFFFFF
-        c.drawRoundRect(liveCamBtn, 16f * dp, 16f * dp, fill)
-        stroke.color = if (liveCam) 0xFF5EEAD4.toInt() else 0x44FFFFFF
-        stroke.strokeWidth = 1.5f * dp
-        c.drawRoundRect(liveCamBtn, 16f * dp, 16f * dp, stroke)
+        fun row(title: String, sub: String, on: Boolean): RectF {
+            val r = RectF(left, y, right, y + rowH)
+            fill.color = 0x14FFFFFF
+            c.drawRoundRect(r, 14f * dp, 14f * dp, fill)
+            stroke.color = if (on) 0xFF5EEAD4.toInt() else 0x33FFFFFF
+            stroke.strokeWidth = 1.4f * dp
+            c.drawRoundRect(r, 14f * dp, 14f * dp, stroke)
 
-        txt.textAlign = Paint.Align.LEFT
-        txt.textSize = 16f * sp
-        txt.color = Color.WHITE
-        c.drawText("LIVE CAM", liveCamBtn.left + 20f * dp, liveCamBtn.centerY() - 2f * dp, txt)
-        txt.textSize = 11f * sp
-        txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("mini camera preview", liveCamBtn.left + 20f * dp, liveCamBtn.centerY() + 16f * dp, txt)
+            txt.textAlign = Paint.Align.LEFT
+            txt.textSize = 15f * sp
+            txt.color = Color.WHITE
+            c.drawText(title, r.left + 18f * dp, r.centerY() - 2f * dp, txt)
+            txt.textSize = 10f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText(sub, r.left + 18f * dp, r.centerY() + 14f * dp, txt)
+            y += rowH + gap
+            return r
+        }
 
-        // toggle switch
-        val swX = liveCamBtn.right - 74f * dp
-        val swY = liveCamBtn.centerY() - 14f * dp
+        // LIVE CAM
+        val rCam = row("LIVE CAM", "mini camera preview", liveCam)
+        liveCamBtn.set(rCam)
         fill.color = if (liveCam) 0xFF5EEAD4.toInt() else 0x44FFFFFF
-        rect.set(swX, swY, swX + 54f * dp, swY + 28f * dp)
+        rect.set(rCam.right - 70f * dp, rCam.centerY() - 14f * dp, rCam.right - 16f * dp, rCam.centerY() + 14f * dp)
         c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
         fill.color = Color.WHITE
-        c.drawCircle(if (liveCam) swX + 40f * dp else swX + 14f * dp, swY + 14f * dp, 11f * dp, fill)
+        c.drawCircle(if (liveCam) rCam.right - 30f * dp else rCam.right - 56f * dp, rCam.centerY(), 11f * dp, fill)
 
-        // SOUND row
-        soundBtn2.set(cx - rowW / 2f, chh * 0.28f + rowH + 16f * dp, cx + rowW / 2f, chh * 0.28f + rowH * 2 + 16f * dp)
-        fill.color = 0x1AFFFFFF
-        c.drawRoundRect(soundBtn2, 16f * dp, 16f * dp, fill)
-        stroke.color = if (soundOn) 0xFF5EEAD4.toInt() else 0x44FFFFFF
-        stroke.strokeWidth = 1.5f * dp
-        c.drawRoundRect(soundBtn2, 16f * dp, 16f * dp, stroke)
-
-        txt.textAlign = Paint.Align.LEFT
-        txt.textSize = 16f * sp
-        txt.color = Color.WHITE
-        c.drawText("SOUND", soundBtn2.left + 20f * dp, soundBtn2.centerY() - 2f * dp, txt)
-        txt.textSize = 11f * sp
-        txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("music + effects", soundBtn2.left + 20f * dp, soundBtn2.centerY() + 16f * dp, txt)
-
-        val sx2 = soundBtn2.right - 74f * dp
-        val sy2 = soundBtn2.centerY() - 14f * dp
+        // SOUND (master)
+        val rSnd = row("SOUND", "music + effects on/off", soundOn)
+        soundBtn2.set(rSnd)
         fill.color = if (soundOn) 0xFF5EEAD4.toInt() else 0x44FFFFFF
-        rect.set(sx2, sy2, sx2 + 54f * dp, sy2 + 28f * dp)
+        rect.set(rSnd.right - 70f * dp, rSnd.centerY() - 14f * dp, rSnd.right - 16f * dp, rSnd.centerY() + 14f * dp)
         c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
         fill.color = Color.WHITE
-        c.drawCircle(if (soundOn) sx2 + 40f * dp else sx2 + 14f * dp, sy2 + 14f * dp, 11f * dp, fill)
+        c.drawCircle(if (soundOn) rSnd.right - 30f * dp else rSnd.right - 56f * dp, rSnd.centerY(), 11f * dp, fill)
 
-        // VOLUME slider
+        // VIBRATE
+        val rVib = row("VIBRATE", "hit par phone hile", vibrateOn)
+        vibBtn.set(rVib)
+        fill.color = if (vibrateOn) 0xFF5EEAD4.toInt() else 0x44FFFFFF
+        rect.set(rVib.right - 70f * dp, rVib.centerY() - 14f * dp, rVib.right - 16f * dp, rVib.centerY() + 14f * dp)
+        c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+        fill.color = Color.WHITE
+        c.drawCircle(if (vibrateOn) rVib.right - 30f * dp else rVib.right - 56f * dp, rVib.centerY(), 11f * dp, fill)
+
+        // SENSITIVITY (3 buttons)
         txt.textAlign = Paint.Align.LEFT
-        txt.textSize = 15f * sp
+        txt.textSize = 14f * sp
         txt.color = Color.WHITE
-        c.drawText("VOLUME", cx - rowW / 2f, soundBtn2.bottom + 40f * dp, txt)
+        c.drawText("SENSITIVITY", left + 4f * dp, y + 6f * dp, txt)
+        val sw = (rowW - 16f * dp) / 3f
+        val sy = y + 16f * dp
+        val sens = arrayOf("LOW", "MEDIUM", "HIGH")
+        for (i in 0..2) {
+            val r = RectF(left + i * (sw + 8f * dp), sy, left + i * (sw + 8f * dp) + sw, sy + 44f * dp)
+            fill.color = if (sensLevel == i) 0xFF5EEAD4.toInt() else 0x14FFFFFF
+            c.drawRoundRect(r, 12f * dp, 12f * dp, fill)
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 13f * sp
+            txt.color = if (sensLevel == i) 0xFF04211C.toInt() else Color.WHITE
+            c.drawText(sens[i], r.centerX(), r.centerY() + 5f * sp, txt)
+            when (i) { 0 -> sensLow.set(r); 1 -> sensMed.set(r); else -> sensHigh.set(r) }
+        }
+        y = sy + 44f * dp + 16f * dp
+
+        // MUSIC slider
+        txt.textAlign = Paint.Align.LEFT
+        txt.textSize = 13f * sp
+        txt.color = Color.WHITE
+        c.drawText("MUSIC", left + 4f * dp, y + 6f * dp, txt)
         txt.textAlign = Paint.Align.RIGHT
         txt.color = 0xFF5EEAD4.toInt()
-        c.drawText((volume * 100).toInt().toString() + "%", cx + rowW / 2f, soundBtn2.bottom + 40f * dp, txt)
+        c.drawText((musicVol * 100).toInt().toString() + "%", right - 4f * dp, y + 6f * dp, txt)
+        volBar2.set(left, y + 16f * dp, right, y + 26f * dp)
+        fill.color = 0x33FFFFFF
+        c.drawRoundRect(volBar2, 5f * dp, 5f * dp, fill)
+        rect.set(volBar2.left, volBar2.top, volBar2.left + volBar2.width() * musicVol, volBar2.bottom)
+        fill.color = 0xFF5EEAD4.toInt()
+        c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
+        fill.color = Color.WHITE
+        c.drawCircle(volBar2.left + volBar2.width() * musicVol, volBar2.centerY(), 11f * dp, fill)
+        y += 44f * dp
 
-        val barTop = soundBtn2.bottom + 54f * dp
-        volBar.set(cx - rowW / 2f, barTop, cx + rowW / 2f, barTop + 10f * dp)
+        // SFX slider
+        txt.textAlign = Paint.Align.LEFT
+        txt.textSize = 13f * sp
+        txt.color = Color.WHITE
+        c.drawText("SOUND FX", left + 4f * dp, y + 6f * dp, txt)
+        txt.textAlign = Paint.Align.RIGHT
+        txt.color = 0xFF5EEAD4.toInt()
+        c.drawText((volume * 100).toInt().toString() + "%", right - 4f * dp, y + 6f * dp, txt)
+        volBar.set(left, y + 16f * dp, right, y + 26f * dp)
         fill.color = 0x33FFFFFF
         c.drawRoundRect(volBar, 5f * dp, 5f * dp, fill)
         rect.set(volBar.left, volBar.top, volBar.left + volBar.width() * volume, volBar.bottom)
         fill.color = 0xFF5EEAD4.toInt()
         c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
         fill.color = Color.WHITE
-        c.drawCircle(volBar.left + volBar.width() * volume, volBar.centerY(), 12f * dp, fill)
+        c.drawCircle(volBar.left + volBar.width() * volume, volBar.centerY(), 11f * dp, fill)
 
-        txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 12f * sp
-        txt.color = 0xFF7FA596.toInt()
-        c.drawText("LIVE CAM off = koi mini preview nahi, game waisa hi", cx, chh * 0.62f, txt)
-
-        settingsBackBtn.set(cx - 110f * dp, chh * 0.80f, cx + 110f * dp, chh * 0.80f + 50f * dp)
+        settingsBackBtn.set(cx - 110f * dp, chh * 0.88f, cx + 110f * dp, chh * 0.88f + 48f * dp)
         fill.color = 0xFF5EEAD4.toInt()
         c.drawRoundRect(settingsBackBtn, 14f * dp, 14f * dp, fill)
-        txt.textSize = 18f * sp
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 17f * sp
         txt.color = 0xFF04211C.toInt()
         c.drawText("BACK", cx, settingsBackBtn.centerY() + 6f * sp, txt)
     }
@@ -1680,29 +1861,56 @@ class GameView(context: Context) : View(context) {
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 40f * sp
         txt.color = Color.WHITE
-        c.drawText("PAUSED", cx, chh * 0.30f, txt)
+        c.drawText("PAUSED", cx, chh * 0.26f, txt)
 
-        val bw = 220f * dp
-        resumeBtn.set(cx - bw / 2f, chh * 0.42f, cx + bw / 2f, chh * 0.42f + 58f * dp)
+        if (autoPaused) {
+            txt.textSize = 15f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText("Face camera ke saamne lao...", cx, chh * 0.26f + 30f * sp, txt)
+        }
+
+        val bw = 230f * dp
+        var by = chh * 0.40f
+        resumeBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 56f * dp)
         fill.color = 0xFF5EEAD4.toInt()
         c.drawRoundRect(resumeBtn, 16f * dp, 16f * dp, fill)
-        txt.textSize = 22f * sp
+        txt.textSize = 21f * sp
         txt.color = 0xFF04211C.toInt()
         c.drawText("RESUME", cx, resumeBtn.centerY() + 8f * sp, txt)
+        by += 66f * dp
 
-        restartBtn.set(cx - bw / 2f, chh * 0.42f + 74f * dp, cx + bw / 2f, chh * 0.42f + 130f * dp)
+        recalBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 50f * dp)
         fill.color = 0x22FFFFFF
-        c.drawRoundRect(restartBtn, 16f * dp, 16f * dp, fill)
-        txt.textSize = 20f * sp
+        c.drawRoundRect(recalBtn, 16f * dp, 16f * dp, fill)
+        txt.textSize = 18f * sp
         txt.color = Color.WHITE
-        c.drawText("RESTART", cx, restartBtn.centerY() + 7f * sp, txt)
+        c.drawText("RECALIBRATE", cx, recalBtn.centerY() + 6f * sp, txt)
+        by += 60f * dp
 
-        homeBtn.set(cx - bw / 2f, chh * 0.42f + 146f * dp, cx + bw / 2f, chh * 0.42f + 202f * dp)
+        if (endless) {
+            endRunBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 50f * dp)
+            fill.color = 0x33FF4D7D
+            c.drawRoundRect(endRunBtn, 16f * dp, 16f * dp, fill)
+            txt.textSize = 18f * sp
+            txt.color = 0xFFFF7A95.toInt()
+            c.drawText("END RUN", cx, endRunBtn.centerY() + 6f * sp, txt)
+            by += 60f * dp
+        } else {
+            restartBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 50f * dp)
+            fill.color = 0x22FFFFFF
+            c.drawRoundRect(restartBtn, 16f * dp, 16f * dp, fill)
+            txt.textSize = 18f * sp
+            txt.color = Color.WHITE
+            c.drawText("RESTART", cx, restartBtn.centerY() + 6f * sp, txt)
+            by += 60f * dp
+        }
+
+        homeBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 50f * dp)
         fill.color = 0x22FFFFFF
         c.drawRoundRect(homeBtn, 16f * dp, 16f * dp, fill)
-        txt.textSize = 20f * sp
+        txt.textSize = 18f * sp
         txt.color = Color.WHITE
-        c.drawText("HOME", cx, homeBtn.centerY() + 7f * sp, txt)
+        c.drawText("HOME", cx, homeBtn.centerY() + 6f * sp, txt)
     }
 
     private fun drawReady(c: Canvas) {
@@ -1729,6 +1937,37 @@ class GameView(context: Context) : View(context) {
         c.drawRect(0f, 0f, cw, chh, fill)
 
         txt.textAlign = Paint.Align.CENTER
+        if (endless) {
+            txt.textSize = 30f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText("LIMITLESS RUN OVER", cx, chh * 0.22f, txt)
+            txt.textSize = 64f * sp
+            txt.color = 0xFF5EEAD4.toInt()
+            c.drawText("$dodged", cx, chh * 0.22f + 78f * sp, txt)
+            txt.textSize = 15f * sp
+            txt.color = 0xFFB8D6C8.toInt()
+            c.drawText("walls passed", cx, chh * 0.22f + 102f * sp, txt)
+            txt.textSize = 15f * sp
+            txt.color = 0xFF9FE8D2.toInt()
+            c.drawText("best: $endlessBest", cx, chh * 0.22f + 130f * sp, txt)
+
+            val bw = 230f * dp
+            againBtn.set(cx - bw / 2f, chh * 0.60f, cx + bw / 2f, chh * 0.60f + 56f * dp)
+            fill.color = 0xFF5EEAD4.toInt()
+            c.drawRoundRect(againBtn, 16f * dp, 16f * dp, fill)
+            txt.textSize = 20f * sp
+            txt.color = 0xFF04211C.toInt()
+            c.drawText("PLAY AGAIN", cx, againBtn.centerY() + 7f * sp, txt)
+
+            homeBtn.set(cx - 110f * dp, chh * 0.60f + 68f * dp, cx + 110f * dp, chh * 0.60f + 114f * dp)
+            fill.color = 0x22FFFFFF
+            c.drawRoundRect(homeBtn, 14f * dp, 14f * dp, fill)
+            txt.textSize = 16f * sp
+            txt.color = Color.WHITE
+            c.drawText("HOME", cx, homeBtn.centerY() + 6f * sp, txt)
+            return
+        }
+
         if (levelWon) {
             // winning board: panel + trophy + stars
             val wbTop = chh * 0.10f
@@ -1780,6 +2019,23 @@ class GameView(context: Context) : View(context) {
             txt.textSize = 16f * sp
             txt.color = 0xFFFFD23F.toInt()
             c.drawText("NEW BEST!", cx, chh * 0.30f + 122f * sp, txt)
+        }
+
+        // extra stats: accuracy, best streak, sabse zyada kahan miss hua
+        val acc = if (dodged + hits > 0) (dodged * 100f / (dodged + hits)).toInt() else 100
+        txt.textSize = 13f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("accuracy $acc%   -   best streak $bestStreak", cx, chh * 0.30f + 152f * sp, txt)
+
+        val worst = maxOf(hitsLeft, hitsRight, hitsCenter, hitsJump)
+        if (worst > 0) {
+            val where2 = when (worst) {
+                hitsLeft -> "LEFT"
+                hitsRight -> "RIGHT"
+                hitsJump -> "JUMP"
+                else -> "CENTER"
+            }
+            c.drawText("most missed: $where2 ($worst)", cx, chh * 0.30f + 172f * sp, txt)
         }
 
         // buttons
@@ -1843,26 +2099,29 @@ class GameView(context: Context) : View(context) {
         c.drawText("LEVELS", cx, y1 + 78f * dp, txt)
         txt.textSize = 14f * sp
         txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("20 levels  -  har level naya challenge", cx, y1 + 112f * dp, txt)
+        c.drawText("40 levels  -  har level naya challenge", cx, y1 + 112f * dp, txt)
         txt.textSize = 13f * sp
         txt.color = 0xFF9FE8D2.toInt()
         c.drawText("clear karo, aage badho", cx, y1 + 136f * dp, txt)
 
-        // LIMITLESS card (coming soon)
+        // LIMITLESS card
         val y2 = chh * 0.48f
         soonCard.set(x0, y2, x0 + cw2, y2 + ch2)
-        fill.color = 0x14FFFFFF
+        fill.color = 0x1AFFD23F
         c.drawRoundRect(soonCard, 22f * dp, 22f * dp, fill)
-        stroke.color = 0x66FFFFFF
-        stroke.strokeWidth = 1.5f * dp
+        stroke.color = 0xFFFFD23F.toInt()
+        stroke.strokeWidth = 2f * dp
         c.drawRoundRect(soonCard, 22f * dp, 22f * dp, stroke)
 
         txt.textSize = 36f * sp
-        txt.color = 0xFFB8D6C8.toInt()
+        txt.color = 0xFFFFD23F.toInt()
         c.drawText("LIMITLESS", cx, y2 + 78f * dp, txt)
         txt.textSize = 14f * sp
-        txt.color = 0xFFFFD23F.toInt()
-        c.drawText("COMING SOON", cx, y2 + 112f * dp, txt)
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText("endless walls  -  koi limit nahi", cx, y2 + 112f * dp, txt)
+        txt.textSize = 13f * sp
+        txt.color = 0xFF9FE8D2.toInt()
+        c.drawText("best: " + (if (endlessBest >= 0) endlessBest.toString() else "--"), cx, y2 + 136f * dp, txt)
 
         backBtn.set(cx - 110f * dp, chh * 0.80f, cx + 110f * dp, chh * 0.80f + 50f * dp)
         fill.color = 0x22FFFFFF
@@ -1990,10 +2249,16 @@ class GameView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (phase == PHASE_SETTINGS && (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE)) {
-            if (event.y > volBar.top - 26f * dp && event.y < volBar.bottom + 26f * dp && volBar.width() > 0f) {
+            if (event.y > volBar.top - 24f * dp && event.y < volBar.bottom + 24f * dp && volBar.width() > 0f) {
                 volume = ((event.x - volBar.left) / volBar.width()).coerceIn(0f, 1f)
                 sfx.volume = volume
                 prefs.edit().putFloat("volume", volume).apply()
+                return true
+            }
+            if (event.y > volBar2.top - 24f * dp && event.y < volBar2.bottom + 24f * dp && volBar2.width() > 0f) {
+                musicVol = ((event.x - volBar2.left) / volBar2.width()).coerceIn(0f, 1f)
+                sfx.musicVolume = musicVol
+                prefs.edit().putFloat("musicvol", musicVol).apply()
                 return true
             }
         }
@@ -2010,14 +2275,31 @@ class GameView(context: Context) : View(context) {
                 PHASE_SETTINGS -> {
                     if (liveCamBtn.contains(x, y)) { toggleLiveCam(); sfx.tick(); return true }
                     if (soundBtn2.contains(x, y)) { toggleSound(); sfx.tick(); return true }
+                    if (vibBtn.contains(x, y)) {
+                        vibrateOn = !vibrateOn
+                        prefs.edit().putBoolean("vibrate", vibrateOn).apply()
+                        sfx.tick(); return true
+                    }
+                    if (sensLow.contains(x, y)) { sensLevel = 0; prefs.edit().putInt("sens", 0).apply(); sfx.tick(); return true }
+                    if (sensMed.contains(x, y)) { sensLevel = 1; prefs.edit().putInt("sens", 1).apply(); sfx.tick(); return true }
+                    if (sensHigh.contains(x, y)) { sensLevel = 2; prefs.edit().putInt("sens", 2).apply(); sfx.tick(); return true }
                     if (settingsBackBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
+                }
+                PHASE_CALIB -> {
+                    if (calibBackBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_HOWTO -> {
                     if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_MODE -> {
                     if (levelsCard.contains(x, y)) { sfx.tick(); setPhase(PHASE_LEVELS); return true }
-                    if (soonCard.contains(x, y)) { sfx.tick(); setPhase(PHASE_SOON); return true }
+                    if (soonCard.contains(x, y)) {
+                        sfx.tick()
+                        sfx.startMusic()
+                        startEndless()
+                        onStart?.invoke()
+                        return true
+                    }
                     if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_LEVELS -> {
@@ -2043,11 +2325,24 @@ class GameView(context: Context) : View(context) {
                     if (pauseBtn.contains(x, y)) { sfx.tick(); sfx.pauseMusic(); setPhase(PHASE_PAUSE); return true }
                 }
                 PHASE_PAUSE -> {
-                    if (resumeBtn.contains(x, y)) { sfx.resumeMusic(); setPhase(PHASE_PLAY); return true }
-                    if (restartBtn.contains(x, y)) { sfx.resumeMusic(); startLevel(levelIndex); return true }
+                    if (resumeBtn.contains(x, y)) { sfx.resumeMusic(); autoPaused = false; lastFaceAt = now; setPhase(PHASE_PLAY); return true }
+                    if (recalBtn.contains(x, y)) {
+                        sfx.resumeMusic()
+                        calibStart = 0.0; calibSx = 0f; calibSy = 0f; calibN = 0
+                        setPhase(PHASE_CALIB)
+                        onStart?.invoke()
+                        return true
+                    }
+                    if (endless && endRunBtn.contains(x, y)) { finishEndless(); return true }
+                    if (!endless && restartBtn.contains(x, y)) { sfx.resumeMusic(); startLevel(levelIndex); return true }
                     if (homeBtn.contains(x, y)) { sfx.resumeMusic(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_OVER -> {
+                    if (endless) {
+                        if (againBtn.contains(x, y)) { startEndless(); return true }
+                        if (homeBtn.contains(x, y)) { endless = false; setPhase(PHASE_HOME); return true }
+                        return true
+                    }
                     if (levelWon && levelIndex < LEVEL_COUNT - 1 && nextBtn.contains(x, y)) {
                         startLevel(levelIndex + 1); return true
                     }
@@ -2063,6 +2358,28 @@ class GameView(context: Context) : View(context) {
     fun isRunning() = phase == PHASE_PLAY || phase == PHASE_OVER || phase == PHASE_COUNT || phase == PHASE_CALIB
 
     fun onPauseGame() { sfx.pauseMusic() }
+
+    fun onAppPaused() {
+        if (phase == PHASE_PLAY) {
+            autoPaused = false
+            setPhase(PHASE_PAUSE)
+        }
+    }
+
+    /** Android back button: returns true if the game handled it */
+    fun handleBack(): Boolean {
+        when (phase) {
+            PHASE_HOME, PHASE_SPLASH -> return false
+            PHASE_HOWTO, PHASE_SETTINGS, PHASE_SOON, PHASE_MODE -> { setPhase(PHASE_HOME); return true }
+            PHASE_LEVELS -> { setPhase(PHASE_MODE); return true }
+            PHASE_CALIB -> { setPhase(PHASE_HOME); return true }
+            PHASE_PLAY -> { sfx.pauseMusic(); setPhase(PHASE_PAUSE); return true }
+            PHASE_PAUSE -> { sfx.resumeMusic(); lastFaceAt = now; setPhase(PHASE_PLAY); return true }
+            PHASE_OVER -> { setPhase(PHASE_LEVELS); return true }
+            PHASE_COUNT -> { setPhase(PHASE_PAUSE); return true }
+        }
+        return false
+    }
 
     fun onResumeGame() { if (phase != PHASE_HOME) sfx.resumeMusic() }
 }

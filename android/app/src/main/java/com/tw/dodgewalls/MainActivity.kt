@@ -46,7 +46,10 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startCamera() else Log.w(TAG, "camera permission denied")
+        if (granted) startCamera() else {
+            Log.w(TAG, "camera permission denied")
+            gameView.onCameraDenied()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,6 +78,7 @@ class MainActivity : ComponentActivity() {
 
         setContentView(root)
 
+        setupBack()
         gameView.onStart = { ensureCamera() }
         // LIVE CAM setting: show / hide the mini camera preview
         gameView.onLiveCam = { show ->
@@ -211,7 +215,8 @@ class MainActivity : ComponentActivity() {
                 val f = faces[0]
                 val x = f[1].x()
                 val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
-                runOnUiThread { gameView.onFace(x, y) }
+                val fw = kotlin.math.abs(f[454].x() - f[234].x())
+                runOnUiThread { gameView.onFace(x, y, fw) }
             } else {
                 runOnUiThread { gameView.onNoFace() }
             }
@@ -224,7 +229,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        gameView.onAppPaused()
         gameView.onPauseGame()
+    }
+
+    private fun setupBack() {
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!gameView.handleBack()) finish()
+            }
+        })
     }
 
     override fun onResume() {
