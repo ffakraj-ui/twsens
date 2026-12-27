@@ -322,6 +322,7 @@ class GameView(context: Context) : View(context) {
         bestHits = prefs.getInt("best", -1)
         soundOn = prefs.getBoolean("sound", true)
         liveCam = prefs.getBoolean("livecam", true)
+        sfx.attach(context)
         volume = prefs.getFloat("volume", 1f)
         sfx.volume = volume
         musicVol = prefs.getFloat("musicvol", 1f)
@@ -476,7 +477,7 @@ class GameView(context: Context) : View(context) {
         }
         msgText = PWR_NAMES[kind] + "!"
         msgUntil = now + 700.0
-        sfx.power()
+        sfx.playPower(kind)
         spawnBurst(cx, chh * 0.52f, PWR_COLORS[kind], 18)
     }
 
@@ -484,6 +485,7 @@ class GameView(context: Context) : View(context) {
         power = -1
         powerTimeLeft = 0.0
         powerWallsLeft = 0
+        sfx.stopPower()
         // agla power-up kam se kam 85 walls baad, zyada se zyada 300 ke andar
         powerNextAt = dodged + 85 + Random.nextInt(0, 140)
     }
@@ -507,6 +509,7 @@ class GameView(context: Context) : View(context) {
 
     private fun finishEndless() {
         levelWon = false
+        sfx.stopPower()
         if (dodged > endlessBest) {
             endlessBest = dodged
             prefs.edit().putInt("endless_best", endlessBest).apply()
@@ -553,6 +556,7 @@ class GameView(context: Context) : View(context) {
             powerTimeLeft = 0.0
             powerWallsLeft = 0
             powerSpeedMul = 1f
+            sfx.stopPower()
         }
         hitsLeft = 0
         hitsRight = 0
@@ -1239,49 +1243,116 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawSplash(c: Canvas) {
-        // dark splash with a big title and a loading bar that fills
+        // 3D corridor with a brick wall coming closer, loading bar at the bottom
+        if (splashStart == 0.0) splashStart = now
+        val p = ((now - splashStart) / 3000.0).coerceIn(0.0, 1.0).toFloat()
+
         fill.shader = null
-        fill.color = 0xFF04150F.toInt()
+        fill.color = 0xFF0B1220.toInt()
         c.drawRect(0f, 0f, cw, chh, fill)
 
-        if (splashStart == 0.0) splashStart = now
-        val p = ((now - splashStart) / 2200.0).coerceIn(0.0, 1.0).toFloat()
+        val vx = cx
+        val vy = chh * 0.44f
+        val fw = cw * 0.17f
+        val fh = chh * 0.105f
+        val fl = vx - fw / 2f
+        val fr = vx + fw / 2f
+        val ft = vy - fh / 2f
+        val fb = vy + fh / 2f
 
-        // glowing ring behind the logo
-        val glow = 0.5f + 0.5f * sin((now / 1000.0) * 3.0).toFloat()
-        fill.color = Color.argb((36 * glow).toInt(), 94, 234, 212)
-        c.drawCircle(cx, chh * 0.34f, 150f * dp + 16f * dp * glow, fill)
+        // ceiling
+        path.reset(); path.moveTo(0f, 0f); path.lineTo(fl, ft); path.lineTo(fr, ft); path.lineTo(cw, 0f); path.close()
+        fill.color = 0xFF141C2E.toInt()
+        c.drawPath(path, fill)
+        // floor
+        path.reset(); path.moveTo(0f, chh); path.lineTo(fl, fb); path.lineTo(fr, fb); path.lineTo(cw, chh); path.close()
+        fill.color = 0xFF2A3348.toInt()
+        c.drawPath(path, fill)
+        // side walls
+        path.reset(); path.moveTo(0f, 0f); path.lineTo(fl, ft); path.lineTo(fl, fb); path.lineTo(0f, chh); path.close()
+        fill.color = 0xFF1B2438.toInt()
+        c.drawPath(path, fill)
+        path.reset(); path.moveTo(cw, 0f); path.lineTo(fr, ft); path.lineTo(fr, fb); path.lineTo(cw, chh); path.close()
+        c.drawPath(path, fill)
 
-        // logo: a red wall tile + yellow gap frame
-        val ls = 86f * dp
-        rect.set(cx - ls / 2f, chh * 0.34f - ls / 2f, cx + ls / 2f, chh * 0.34f + ls / 2f)
-        fill.color = 0xFFC2184A.toInt()
-        c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+        // depth ribs on the floor
+        stroke.color = 0x334A6A8A
+        stroke.strokeWidth = 2f * dp
+        for (k in 1..6) {
+            val f = k / 6f
+            val y = chh + (fb - chh) * f
+            val xl = fl * f
+            val xr = cw + (fr - cw) * f
+            c.drawLine(xl, y, xr, y, stroke)
+        }
+
+        // neon lines along the floor edges
+        stroke.color = 0xFF35E0E8.toInt()
+        stroke.strokeWidth = 3f * dp
+        c.drawLine(0f, chh, fl, fb, stroke)
+        c.drawLine(cw, chh, fr, fb, stroke)
+
+        // the brick wall coming closer
+        val s = 0.16f + 0.84f * p * p
+        val wallW = fw + (cw * 0.92f - fw) * p * p
+        val wallH = fh + (chh * 0.50f - fh) * p * p
+        val wl = vx - wallW / 2f
+        val wr = vx + wallW / 2f
+        val wt = vy - wallH / 2f
+        val wb = vy + wallH / 2f
+
+        fill.color = 0xFFB2273F.toInt()
+        c.drawRect(wl, wt, wr, wb, fill)
+
+        // bricks
+        stroke.color = 0xFF6E1524.toInt()
+        stroke.strokeWidth = max(1f, 1.5f * dp * s)
+        val rows = 8
+        val rowH = wallH / rows
+        for (r in 1 until rows) c.drawLine(wl, wt + rowH * r, wr, wt + rowH * r, stroke)
+        val cols = 4
+        for (r in 0 until rows) {
+            val off = if (r % 2 == 0) 0f else wallW / cols / 2f
+            var x = wl + off
+            while (x < wr) {
+                c.drawLine(x, wt + rowH * r, x, wt + rowH * (r + 1), stroke)
+                x += wallW / cols
+            }
+        }
+
+        // the door (gap) with a yellow frame
+        val dl = wl + wallW * 0.52f
+        val dr = wl + wallW * 0.78f
+        val dt = wt + wallH * 0.28f
+        fill.color = 0xFF0B1220.toInt()
+        c.drawRect(dl, dt, dr, wb, fill)
         stroke.color = 0xFFFFD23F.toInt()
-        stroke.strokeWidth = 4f * dp
-        c.drawRoundRect(rect, 14f * dp, 14f * dp, stroke)
+        stroke.strokeWidth = 3f * dp
+        c.drawRect(dl, dt, dr, wb, stroke)
 
+        // title
         txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 22f * sp
+        txt.textSize = 30f * sp
         txt.color = Color.WHITE
-        c.drawText("DODGE WITH YOUR", cx, chh * 0.52f, txt)
-        txt.textSize = 46f * sp
+        c.drawText("DODGE THE", cx, chh * 0.12f, txt)
+        txt.textSize = 64f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText("REAL HEAD", cx, chh * 0.52f + 50f * sp, txt)
+        c.drawText("WALLS", cx, chh * 0.12f + 62f * sp, txt)
 
         // loading bar
         val bw = cw * 0.62f
-        val by = chh * 0.80f
-        fill.color = 0x24FFFFFF
+        val by = chh * 0.86f
+        fill.color = 0x33FFFFFF
         rect.set(cx - bw / 2f, by, cx + bw / 2f, by + 8f * dp)
         c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
-        fill.color = 0xFF5EEAD4.toInt()
+        fill.color = 0xFF35E0E8.toInt()
         rect.set(cx - bw / 2f, by, cx - bw / 2f + bw * p, by + 8f * dp)
         c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
+        c.drawCircle(cx - bw / 2f + bw * p, by + 4f * dp, 8f * dp, fill)
 
-        txt.textSize = 12f * sp
-        txt.color = 0xFF9FE8D2.toInt()
-        c.drawText("LOADING " + (p * 100).toInt() + "%", cx, by + 28f * dp, txt)
+        txt.textSize = 14f * sp
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText("by TW", cx, by + 40f * dp, txt)
 
         if (p >= 1f) setPhase(PHASE_HOME)
     }
@@ -1820,10 +1891,14 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun setPhase(p: Int) {
+        val old = phase
         phase = p
         fadeIn = 1f
         screenAnim = 0f
         onLiveCam?.invoke(isPreviewVisible())
+        // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
+        if (p == PHASE_PAUSE) sfx.pausePower()
+        else if (old == PHASE_PAUSE) sfx.resumePower()
     }
 
     private fun toggleSound() {
@@ -2614,7 +2689,7 @@ class GameView(context: Context) : View(context) {
             val y = event.y
             when (phase) {
                 PHASE_HOME -> {
-                    if (soundBtn.contains(x, y)) { toggleSound(); return true }
+                    if (soundBtn.contains(x, y)) { sfx.tick(); toggleSound(); return true }
                     if (playBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_MODE); return true }
                     if (levelsHomeBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_LEVELS); return true }
                     if (howBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOWTO); return true }
@@ -2674,6 +2749,7 @@ class GameView(context: Context) : View(context) {
                 }
                 PHASE_PAUSE -> {
                     if (resumeBtn.contains(x, y)) {
+                        sfx.tick()
                         if (breakMode) {
                             if (now - breakAt < 3000.0) return true     // 3 second wait
                             breakMode = false
@@ -2686,29 +2762,30 @@ class GameView(context: Context) : View(context) {
                         sfx.resumeMusic(); autoPaused = false; lastFaceAt = now; setPhase(PHASE_PLAY); return true
                     }
                     if (recalBtn.contains(x, y)) {
+                        sfx.tick()
                         sfx.resumeMusic()
                         calibStart = 0.0; calibSx = 0f; calibSy = 0f; calibN = 0
                         setPhase(PHASE_CALIB)
                         onStart?.invoke()
                         return true
                     }
-                    if (endless && endRunBtn.contains(x, y)) { finishEndless(); return true }
-                    if (!endless && restartBtn.contains(x, y)) { sfx.resumeMusic(); startLevel(levelIndex); return true }
-                    if (homeBtn.contains(x, y)) { sfx.resumeMusic(); setPhase(PHASE_HOME); return true }
+                    if (endless && endRunBtn.contains(x, y)) { sfx.tick(); finishEndless(); return true }
+                    if (!endless && restartBtn.contains(x, y)) { sfx.tick(); sfx.resumeMusic(); startLevel(levelIndex); return true }
+                    if (homeBtn.contains(x, y)) { sfx.tick(); sfx.resumeMusic(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_OVER -> {
                     if (endless) {
-                        if (saveBtn.contains(x, y)) { saveShareCard(); return true }
-                        if (againBtn.contains(x, y)) { startEndless(); return true }
-                        if (homeBtn.contains(x, y)) { endless = false; setPhase(PHASE_HOME); return true }
+                        if (saveBtn.contains(x, y)) { sfx.tick(); saveShareCard(); return true }
+                        if (againBtn.contains(x, y)) { sfx.tick(); startEndless(); return true }
+                        if (homeBtn.contains(x, y)) { sfx.tick(); endless = false; setPhase(PHASE_HOME); return true }
                         return true
                     }
                     if (levelWon && levelIndex < LEVEL_COUNT - 1 && nextBtn.contains(x, y)) {
-                        startLevel(levelIndex + 1); return true
+                        sfx.tick(); startLevel(levelIndex + 1); return true
                     }
-                    if (againBtn.contains(x, y)) { startLevel(levelIndex); return true }
-                    if (levelsBtn.contains(x, y)) { setPhase(PHASE_LEVELS); return true }
-                    if (homeBtn.contains(x, y)) { setPhase(PHASE_HOME); return true }
+                    if (againBtn.contains(x, y)) { sfx.tick(); startLevel(levelIndex); return true }
+                    if (levelsBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_LEVELS); return true }
+                    if (homeBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
             }
         }

@@ -1,10 +1,14 @@
 package com.tw.dodgewalls
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.min
@@ -25,7 +29,7 @@ class Sfx {
 
     /** 0..1 volume (settings slider) */
     var volume = 1f
-        set(v) { field = v.coerceIn(0f, 1f) }
+        set(v) { field = v.coerceIn(0f, 1f); try { fullTrack?.setVolume(field) } catch (e: Exception) { } }
 
     /** background music volume, alag slider */
     var musicVolume = 1f
@@ -113,6 +117,122 @@ class Sfx {
                 try { track.stop(); track.release() } catch (e: Exception) { /* ignore */ }
             }, ms)
         } catch (e: Exception) { /* sound is a nice-to-have */ }
+    }
+
+    // ---- encrypted sample assets (no raw wav in the APK) -------------------
+
+    private var appCtx: Context? = null
+    fun attach(ctx: Context) { appCtx = ctx.applicationContext }
+
+    // 32-byte key, XOR-obfuscated
+    private val KEY_MASK = 0x5A
+    private val KEY_ENC = intArrayOf(
+        32, 22, 67, 186, 236, 136, 5, 217, 251, 147, 36, 30, 138, 236, 101, 2,
+        152, 253, 4, 67, 226, 137, 21, 58, 243, 155, 189, 113, 7, 213, 89, 28
+    )
+
+    private fun keyBytes(): ByteArray = ByteArray(KEY_ENC.size) { (KEY_ENC[it] xor KEY_MASK).toByte() }
+
+    private val pcmCache = HashMap<String, ShortArray>()
+
+    /** asset "snd/<name>.bin" = 12-byte IV + AES-GCM(wav). Wav = 22050 Hz 16-bit mono. */
+    private fun loadPcm(name: String): ShortArray? {
+        pcmCache[name]?.let { return it }
+        val ctx = appCtx ?: return null
+        return try {
+            val enc = ctx.assets.open("snd/$name.bin").use { it.readBytes() }
+            if (enc.size < 60) return null
+            val iv = enc.copyOfRange(0, 12)
+            val body = enc.copyOfRange(12, enc.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes(), "AES"), GCMParameterSpec(128, iv))
+            val wav = cipher.doFinal(body)
+            if (wav.size < 48) return null
+            val n = (wav.size - 44) / 2
+            val pcm = ShortArray(n)
+            var j = 44
+            for (i in 0 until n) {
+                pcm[i] = ((wav[j].toInt() and 0xFF) or (wav[j + 1].toInt() shl 8)).toShort()
+                j += 2
+            }
+            pcmCache[name] = pcm
+            pcm
+        } catch (e: Exception) { null }
+    }
+
+    // ---- power-up sound: full length, can pause / resume / stop ------------
+
+    private val POWER_SND = arrayOf("shield", "score2", "slow", "auto", "rush")
+    private var fullTrack: AudioTrack? = null
+    private var fullThread: Thread? = null
+    @Volatile private var fullPaused = false
+    @Volatile private var fullStop = false
+
+    fun playPower(kind: Int) {
+        stopPower()
+        if (!enabled) return
+        val pcm = loadPcm(POWER_SND.getOrElse(kind) { "shield" }) ?: return
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(rate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(8192)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track.setVolume(volume)
+            track.play()
+            fullTrack = track
+            fullPaused = false
+            fullStop = false
+            val th = Thread {
+                var pos = 0
+                try {
+                    while (!fullStop && pos < pcm.size) {
+                        if (fullPaused) { Thread.sleep(15); continue }
+                        val n = min(1024, pcm.size - pos)
+                        val w = track.write(pcm, pos, n, AudioTrack.WRITE_NON_BLOCKING)
+                        if (w > 0) pos += w else Thread.sleep(5)
+                    }
+                } catch (e: Exception) { }
+            }
+            th.isDaemon = true
+            fullThread = th
+            th.start()
+        } catch (e: Exception) { }
+    }
+
+    fun pausePower() {
+        fullPaused = true
+        try { fullTrack?.pause() } catch (e: Exception) { }
+    }
+
+    fun resumePower() {
+        if (fullTrack == null) return
+        fullPaused = false
+        try { fullTrack?.play() } catch (e: Exception) { }
+    }
+
+    fun stopPower() {
+        fullStop = true
+        try {
+            fullTrack?.pause()
+            fullTrack?.flush()
+            fullTrack?.stop()
+            fullTrack?.release()
+        } catch (e: Exception) { }
+        fullTrack = null
+        fullThread = null
     }
 
     // ---- sounds (built once, reused) --------------------------------------
@@ -266,7 +386,10 @@ class Sfx {
     fun jump() { play(bJump) }
     fun move() { play(bMove) }
     fun level() { play(bLevel) }
-    fun tick() { play(bTick) }
+    fun tick() {
+        val p = loadPcm("click")
+        if (p != null) play(p) else play(bTick)
+    }
     fun go() { play(bGo) }
     fun end() { play(bEnd) }
     fun power() { play(bPower) }
