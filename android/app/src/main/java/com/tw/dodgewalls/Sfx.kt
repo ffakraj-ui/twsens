@@ -248,7 +248,7 @@ class Sfx {
             tone(784.0, 0.22, 0.32, 784.0, 0.22)
         )
     }
-    private val bTick by lazy { tone(660.0, 0.08, 0.25, 660.0, 0.0, true) }
+    private val bTick by lazy { mix(tone(620.0, 0.055, 0.22, 1020.0), tone(1900.0, 0.018, 0.05)) }
     private val bGo by lazy { tone(880.0, 0.22, 0.30, 880.0, 0.0, true) }
     private val bEnd by lazy {
         mix(tone(392.0, 0.25, 0.30), tone(523.0, 0.38, 0.30, 523.0, 0.22))
@@ -386,10 +386,7 @@ class Sfx {
     fun jump() { play(bJump) }
     fun move() { play(bMove) }
     fun level() { play(bLevel) }
-    fun tick() {
-        val p = loadPcm("click")
-        if (p != null) play(p) else play(bTick)
-    }
+    fun tick() { play(bTick) }
     fun go() { play(bGo) }
     fun end() { play(bEnd) }
     fun power() { play(bPower) }

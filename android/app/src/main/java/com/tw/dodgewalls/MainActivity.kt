@@ -3,6 +3,7 @@ package com.tw.dodgewalls
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.os.Bundle
 import android.os.SystemClock
@@ -43,6 +44,19 @@ class MainActivity : ComponentActivity() {
     private var lastDetect = 0L
     private var lastLoadTry = 0L
 
+    private val photoLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bmp != null) gameView.setSharePhoto(bmp)
+            } catch (e: Exception) {
+                Log.w(TAG, "photo load failed", e)
+            }
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -62,6 +76,10 @@ class MainActivity : ComponentActivity() {
         gameView = GameView(this)
         previewView = PreviewView(this)
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+        // COMPATIBLE (TextureView) handles show / hide much better than SurfaceView
+        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        previewView.isClickable = false
+        previewView.isFocusable = false
 
         val root = FrameLayout(this)
         root.addView(
@@ -80,12 +98,13 @@ class MainActivity : ComponentActivity() {
 
         setupBack()
         gameView.onStart = { ensureCamera() }
-        // LIVE CAM setting: show / hide the mini camera preview
+        gameView.onPickPhoto = { try { photoLauncher.launch("image/*") } catch (e: Exception) { Log.w(TAG, "picker failed", e) } }
+        // mini preview: invisible (alpha 0) outside the game, never GONE, so the camera surface stays alive
         gameView.onLiveCam = { show ->
-            previewView.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+            previewView.alpha = if (show) 1f else 0f
+            if (show && cameraStarted) bindCamera()
         }
-        previewView.visibility =
-            if (gameView.isPreviewVisible()) android.view.View.VISIBLE else android.view.View.GONE
+        previewView.alpha = if (gameView.isPreviewVisible()) 1f else 0f
 
         // load the face model on a background thread so the first tap is instant
         executor.execute { loadLandmarker() }
@@ -117,30 +136,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
+    private var analysisUseCase: ImageAnalysis? = null
+
+    private fun bindCamera() {
+        try {
+            val provider = cameraProvider ?: return
+            val preview = previewUseCase ?: return
+            val analysis = analysisUseCase ?: return
+            provider.unbindAll()
+            provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis)
+            cameraStarted = true
+        } catch (e: Exception) {
+            cameraStarted = false
+            Log.e(TAG, "camera bind failed", e)
+        }
+    }
+
     private fun startCamera() {
         if (cameraStarted) return
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
                 val provider = future.get()
+                cameraProvider = provider
 
-                val preview = Preview.Builder().build()
-                preview.setSurfaceProvider(previewView.surfaceProvider)
-
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .build()
-                analysis.setAnalyzer(executor) { image -> analyze(image) }
-
-                provider.unbindAll()
-                provider.bindToLifecycle(
-                    this,
-                    CameraSelector.DEFAULT_FRONT_CAMERA,
-                    preview,
-                    analysis
-                )
-                cameraStarted = true
+                if (previewUseCase == null) {
+                    val preview = Preview.Builder().build()
+                    preview.setSurfaceProvider(previewView.surfaceProvider)
+                    previewUseCase = preview
+                }
+                if (analysisUseCase == null) {
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .build()
+                    analysis.setAnalyzer(executor) { image -> analyze(image) }
+                    analysisUseCase = analysis
+                }
+                bindCamera()
             } catch (e: Exception) {
                 cameraStarted = false
                 Log.e(TAG, "camera start failed", e)
@@ -244,7 +279,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         gameView.onResumeGame()
-        if (!cameraStarted) ensureCamera()
+        if (cameraStarted) bindCamera() else ensureCamera()
     }
 
     override fun onDestroy() {
