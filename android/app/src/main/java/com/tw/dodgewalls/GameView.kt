@@ -78,25 +78,25 @@ class GameView(context: Context) : View(context) {
 
     private val LEVELS = arrayOf(
         LevelSpec(20, 0, 0, 0, 0),
-        LevelSpec(30, 10, 0, 0, 0),
-        LevelSpec(40, 10, 0, 0, 0),
-        LevelSpec(50, 10, 10, 0, 0),
-        LevelSpec(50, 10, 5, 5, 0),
-        LevelSpec(70, 20, 10, 0, 0),
-        LevelSpec(80, 20, 20, 5, 0),
-        LevelSpec(80, 20, 20, 10, 0),
-        LevelSpec(100, 20, 20, 10, 0),
-        LevelSpec(100, 20, 30, 0, 3),
-        LevelSpec(110, 25, 35, 5, 3),
-        LevelSpec(120, 25, 40, 10, 3),
-        LevelSpec(130, 30, 45, 10, 3),
-        LevelSpec(140, 30, 50, 15, 3),
-        LevelSpec(150, 35, 55, 15, 3),
-        LevelSpec(160, 40, 60, 15, 2),
-        LevelSpec(170, 40, 70, 20, 2),
-        LevelSpec(180, 45, 80, 20, 2),
-        LevelSpec(190, 50, 90, 20, 2),
-        LevelSpec(200, 30, 160, 10, 2)
+        LevelSpec(30, 14, 0, 0, 0),
+        LevelSpec(40, 16, 0, 0, 0),
+        LevelSpec(50, 14, 10, 0, 0),
+        LevelSpec(50, 14, 5, 5, 0),
+        LevelSpec(70, 24, 10, 0, 0),
+        LevelSpec(80, 24, 20, 5, 0),
+        LevelSpec(80, 24, 20, 10, 0),
+        LevelSpec(100, 26, 20, 10, 0),
+        LevelSpec(100, 26, 30, 0, 3),
+        LevelSpec(110, 30, 35, 5, 3),
+        LevelSpec(120, 30, 40, 10, 3),
+        LevelSpec(130, 35, 45, 10, 3),
+        LevelSpec(140, 35, 50, 15, 3),
+        LevelSpec(150, 40, 55, 15, 3),
+        LevelSpec(160, 45, 60, 15, 2),
+        LevelSpec(170, 45, 70, 20, 2),
+        LevelSpec(180, 50, 80, 20, 2),
+        LevelSpec(190, 55, 90, 20, 2),
+        LevelSpec(200, 40, 150, 10, 2)
     )
     private val LEVEL_COUNT = LEVELS.size
 
@@ -157,6 +157,7 @@ class GameView(context: Context) : View(context) {
     private var shake = 0f
     private var hitFlash = 0f
     private var fadeIn = 0f
+    private var screenAnim = 0f
     private var passPulse = 0f
     private var streak = 0
     private var newBest = false
@@ -328,6 +329,7 @@ class GameView(context: Context) : View(context) {
         val sp = LEVELS[levelIndex]
         totalWalls = sp.walls
         maxHits = sp.maxHits
+        resetGame()          // counters + walls abhi reset, countdown se pehle
         setPhase(PHASE_COUNT)
         countdownAt = now
     }
@@ -385,6 +387,10 @@ class GameView(context: Context) : View(context) {
             vibrate()
             msgText = "HIT!"
             msgUntil = now + 450.0
+            // hits limit cross hote hi level khatam
+            if (maxHits > 0 && hits > maxHits) {
+                endGame()
+            }
         }
     }
 
@@ -640,7 +646,6 @@ class GameView(context: Context) : View(context) {
             val left = ceil(COUNTDOWN_S - (t - countdownAt) / 1000.0).toInt()
             if (left <= 0) {
                 setPhase(PHASE_PLAY)
-                resetGame()
                 levelShown = 0
                 sfxGo()
             }
@@ -648,6 +653,7 @@ class GameView(context: Context) : View(context) {
         if (phase == PHASE_PLAY) update(dt)
 
         if (fadeIn > 0f) fadeIn = max(0f, fadeIn - dt * 4.5f)
+        screenAnim += dt
         if (passPulse > 0f) passPulse = max(0f, passPulse - dt * 3.5f)
 
         // camera smoothing + bob + jump spring
@@ -688,12 +694,12 @@ class GameView(context: Context) : View(context) {
         fill.color = 0xFF03281c.toInt()
         c.drawRect(0f, 0f, cw, chh, fill)
 
-        if (phase == PHASE_HOME) { drawHome(c); drawFade(c); return }
-        if (phase == PHASE_HOWTO) { drawHowTo(c); drawFade(c); return }
-        if (phase == PHASE_SETTINGS) { drawSettings(c); drawFade(c); return }
-        if (phase == PHASE_MODE) { drawMode(c); drawFade(c); return }
-        if (phase == PHASE_LEVELS) { drawLevels(c); drawFade(c); return }
-        if (phase == PHASE_SOON) { drawSoon(c); drawFade(c); return }
+        if (phase == PHASE_HOME) { drawWithSlide(c) { drawHome(c) }; drawFade(c); return }
+        if (phase == PHASE_HOWTO) { drawWithSlide(c) { drawHowTo(c) }; drawFade(c); return }
+        if (phase == PHASE_SETTINGS) { drawWithSlide(c) { drawSettings(c) }; drawFade(c); return }
+        if (phase == PHASE_MODE) { drawWithSlide(c) { drawMode(c) }; drawFade(c); return }
+        if (phase == PHASE_LEVELS) { drawWithSlide(c) { drawLevels(c) }; drawFade(c); return }
+        if (phase == PHASE_SOON) { drawWithSlide(c) { drawSoon(c) }; drawFade(c); return }
         if (phase == PHASE_OVER) { drawOver(c); drawFade(c); return }
 
         c.save()
@@ -763,6 +769,29 @@ class GameView(context: Context) : View(context) {
         if (now < msgUntil) drawMsg(c)
         if (now < introUntil) drawIntro(c)
         drawFade(c)
+    }
+
+    // flat dark background + a soft moving glow (no gradient on menu screens)
+    private fun screenBg(c: Canvas) {
+        fill.shader = null
+        fill.color = 0xFF04150F.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        val t = (now / 1000.0).toFloat()
+        fill.color = Color.argb(20, 94, 234, 212)
+        c.drawCircle(cx, chh * 0.15f + 14f * dp * sin(t * 1.3).toFloat(), 200f * dp, fill)
+        fill.color = 0x2E5EEAD4
+        c.drawRect(0f, 0f, cw, 3f * dp, fill)
+        c.drawRect(0f, chh - 3f * dp, cw, chh, fill)
+    }
+
+    private fun drawWithSlide(c: Canvas, block: () -> Unit) {
+        val e = min(1f, screenAnim * 4.5f)
+        val ee = 1f - (1f - e) * (1f - e) * (1f - e)
+        c.save()
+        c.translate(0f, (1f - ee) * 30f * dp)
+        block()
+        c.restore()
     }
 
     private fun drawFade(c: Canvas) {
@@ -1204,6 +1233,7 @@ class GameView(context: Context) : View(context) {
     private fun setPhase(p: Int) {
         phase = p
         fadeIn = 1f
+        screenAnim = 0f
     }
 
     private fun toggleSound() {
@@ -1226,9 +1256,7 @@ class GameView(context: Context) : View(context) {
 
     private fun drawHome(c: Canvas) {
         // glowing backdrop
-        fill.shader = bgShader
-        c.drawRect(0f, 0f, cw, chh, fill)
-        fill.shader = null
+        screenBg(c)
 
         // soft pulsing glow behind the title
         val glow = 0.5f + 0.5f * sin((now / 1000.0) * 1.6).toFloat()
@@ -1347,9 +1375,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawSettings(c: Canvas) {
-        fill.shader = bgShader
-        c.drawRect(0f, 0f, cw, chh, fill)
-        fill.shader = null
+        screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 30f * sp
@@ -1441,9 +1467,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawHowTo(c: Canvas) {
-        fill.shader = bgShader
-        c.drawRect(0f, 0f, cw, chh, fill)
-        fill.shader = null
+        screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 30f * sp
@@ -1601,9 +1625,7 @@ class GameView(context: Context) : View(context) {
     // ---- mode select (Levels / Limitless) ---------------------------------
 
     private fun drawMode(c: Canvas) {
-        fill.shader = bgShader
-        c.drawRect(0f, 0f, cw, chh, fill)
-        fill.shader = null
+        screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 28f * sp
@@ -1673,9 +1695,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawLevels(c: Canvas) {
-        fill.shader = bgShader
-        c.drawRect(0f, 0f, cw, chh, fill)
-        fill.shader = null
+        screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 26f * sp
@@ -1723,9 +1743,7 @@ class GameView(context: Context) : View(context) {
     // ---- limitless: coming soon -------------------------------------------
 
     private fun drawSoon(c: Canvas) {
-        fill.shader = bgShader
-        c.drawRect(0f, 0f, cw, chh, fill)
-        fill.shader = null
+        screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 40f * sp
