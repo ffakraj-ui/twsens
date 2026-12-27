@@ -591,9 +591,9 @@ class GameView(context: Context) : View(context) {
         reverseNow = false
         streak = 0
         bestStreak = 0
+        score = 0
         if (endless) {
             hearts = 10
-            score = 0
             playTime = 0.0
             breakMode = false
             power = -1
@@ -680,6 +680,17 @@ class GameView(context: Context) : View(context) {
                     msgText = if (hearts >= 10) "HEART FULL  +1000" else "HEART +1"
                     msgUntil = now + 700.0
                 }
+            } else {
+                val mult = when {
+                    streak >= 50 -> 5
+                    streak >= 25 -> 3
+                    streak >= 10 -> 2
+                    else -> 1
+                }
+                var pts = 10 * mult
+                val k = kindOf(w.index)
+                if (k == KIND_FAST || k == KIND_REVERSE) pts += 5
+                score += pts
             }
             spawnBurst(cx, chh * 0.52f, 0xFF5EEAD4.toInt(), 12)
             if (streak >= 5 && streak % 5 == 0) {
@@ -849,6 +860,15 @@ class GameView(context: Context) : View(context) {
             }
         } else if (liftSm < jt * 0.45f) {
             jumpArmed = true
+        }
+
+        // background recalibration (chupke se): sar lagbhag centre me ho to base dheere-dheere follow kare
+        if (abs(raw) < lt * 0.45f && liftSm < jt * 0.45f) {
+            val k = 0.0015f
+            baseX += (headX - baseX) * k
+            baseY += (headY - baseY) * k
+            baseNoseY += (noseYNow - baseNoseY) * k
+            baseFaceH += (faceHNow - baseFaceH) * k
         }
 
         sideways = raw
@@ -1119,7 +1139,7 @@ class GameView(context: Context) : View(context) {
         if (phase == PHASE_LEVELS) { drawWithSlide(c) { drawLevels(c) }; drawFade(c); return }
         if (phase == PHASE_SOON) { drawWithSlide(c) { drawSoon(c) }; drawFade(c); return }
         if (phase == PHASE_SPLASH) { drawSplash(c); return }
-        if (phase == PHASE_OVER) { drawOver(c); drawFade(c); return }
+        if (phase == PHASE_OVER) { drawWithSlide(c) { drawOver(c) }; drawFade(c); return }
 
         c.save()
         if (shake > 0.01f) {
@@ -2415,7 +2435,7 @@ class GameView(context: Context) : View(context) {
 
         if (levelWon) {
             // winning board: panel + trophy + stars
-            val wbTop = chh * 0.10f
+            val wbTop = chh * 0.08f
             val wbH = 150f * dp
             rect.set(cx - 150f * dp, wbTop, cx + 150f * dp, wbTop + wbH)
             fill.color = 0x1A5EEAD4
@@ -2429,7 +2449,6 @@ class GameView(context: Context) : View(context) {
             txt.color = 0xFF5EEAD4.toInt()
             c.drawText("LEVEL ${levelIndex + 1} CLEARED!", cx, wbTop + 108f * dp, txt)
 
-            // stars: 3 for a clean run, 2 for a few hits, 1 otherwise
             val stars = when {
                 hits == 0 -> 3
                 maxHits == 0 -> if (hits <= 2) 3 else 2
@@ -2443,34 +2462,34 @@ class GameView(context: Context) : View(context) {
         } else {
             txt.textSize = 34f * sp
             txt.color = 0xFFFF4D7D.toInt()
-            c.drawText("LEVEL ${levelIndex + 1} FAILED", cx, chh * 0.20f, txt)
-            txt.textSize = 15f * sp
+            c.drawText("LEVEL ${levelIndex + 1} FAILED", cx, chh * 0.14f, txt)
+            txt.textSize = 14f * sp
             txt.color = 0xFFB8D6C8.toInt()
-            c.drawText("hits limit: $maxHits", cx, chh * 0.20f + 30f * sp, txt)
+            c.drawText("hits limit: $maxHits", cx, chh * 0.14f + 28f * sp, txt)
         }
 
-        txt.textSize = 18f * sp
-        txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("WALLS HIT", cx, chh * 0.30f, txt)
-        txt.textSize = 66f * sp
+        // passed / target
+        val topY = if (levelWon) chh * 0.08f + 150f * dp + 44f * dp else chh * 0.22f
+        txt.textSize = 13f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("PASSED / TARGET", cx, topY, txt)
+        txt.textSize = 46f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText("$hits / $totalWalls", cx, chh * 0.30f + 62f * sp, txt)
+        c.drawText("$dodged / $totalWalls", cx, topY + 44f * sp, txt)
 
-        txt.textSize = 15f * sp
-        txt.color = 0xFF9FE8D2.toInt()
-        c.drawText("passed $dodged walls", cx, chh * 0.30f + 92f * sp, txt)
+        // your score
+        txt.textSize = 13f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("YOUR SCORE", cx, topY + 84f * dp, txt)
+        txt.textSize = 52f * sp
+        txt.color = 0xFF5EEAD4.toInt()
+        c.drawText(score.toString(), cx, topY + 132f * dp, txt)
 
-        if (newBest && levelWon) {
-            txt.textSize = 16f * sp
-            txt.color = 0xFFFFD23F.toInt()
-            c.drawText("NEW BEST!", cx, chh * 0.30f + 122f * sp, txt)
-        }
-
-        // extra stats: accuracy, best streak, sabse zyada kahan miss hua
+        // stats line: accuracy, best streak, most missed
         val acc = if (dodged + hits > 0) (dodged * 100f / (dodged + hits)).toInt() else 100
         txt.textSize = 13f * sp
         txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("accuracy $acc%   -   best streak $bestStreak", cx, chh * 0.30f + 152f * sp, txt)
+        c.drawText("accuracy $acc%   -   best streak $bestStreak", cx, topY + 168f * dp, txt)
 
         val worst = maxOf(hitsLeft, hitsRight, hitsCenter, hitsJump)
         if (worst > 0) {
@@ -2480,21 +2499,27 @@ class GameView(context: Context) : View(context) {
                 hitsJump -> "JUMP"
                 else -> "CENTER"
             }
-            c.drawText("most missed: $where2 ($worst)", cx, chh * 0.30f + 172f * sp, txt)
+            c.drawText("most missed: $where2 ($worst)", cx, topY + 188f * dp, txt)
+        }
+
+        if (newBest && levelWon) {
+            txt.textSize = 15f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText("NEW BEST!", cx, topY + 212f * dp, txt)
         }
 
         // buttons
         val bw = 230f * dp
-        var by = chh * 0.60f
+        var by = chh * 0.72f
 
         if (levelWon && levelIndex < LEVEL_COUNT - 1) {
-            nextBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 58f * dp)
+            nextBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 56f * dp)
             fill.color = 0xFF5EEAD4.toInt()
             c.drawRoundRect(nextBtn, 16f * dp, 16f * dp, fill)
-            txt.textSize = 22f * sp
+            txt.textSize = 21f * sp
             txt.color = 0xFF04211C.toInt()
             c.drawText("NEXT LEVEL  \u2192", cx, nextBtn.centerY() + 8f * sp, txt)
-            by += 70f * dp
+            by += 68f * dp
         }
 
         againBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 54f * dp)
@@ -2503,7 +2528,7 @@ class GameView(context: Context) : View(context) {
         txt.textSize = 20f * sp
         txt.color = if (levelWon) Color.WHITE else 0xFF04211C.toInt()
         c.drawText(if (levelWon) "REPLAY" else "RETRY", cx, againBtn.centerY() + 7f * sp, txt)
-        by += 66f * dp
+        by += 64f * dp
 
         val half = 110f * dp
         levelsBtn.set(cx - half - 6f * dp, by, cx - 6f * dp, by + 48f * dp)
@@ -2513,7 +2538,7 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(homeBtn, 14f * dp, 14f * dp, fill)
         txt.textSize = 16f * sp
         txt.color = Color.WHITE
-        c.drawText("LEVELS", levelsBtn.centerX(), levelsBtn.centerY() + 6f * sp, txt)
+        c.drawText("BACK", levelsBtn.centerX(), levelsBtn.centerY() + 6f * sp, txt)
         c.drawText("HOME", homeBtn.centerX(), homeBtn.centerY() + 6f * sp, txt)
     }
 
