@@ -65,6 +65,7 @@ class GameView(context: Context) : View(context) {
     private val GAP_CENTER = 1
     private val GAP_RIGHT = 2
     private val GAP_JUMP = 3
+    private val GAP_DUAL = 4
 
     private val PHASE_HOME = 0
     private val PHASE_CALIB = 1
@@ -146,16 +147,15 @@ class GameView(context: Context) : View(context) {
     private val THEME_HEAD = intArrayOf(0xFF8ef7c4.toInt(), 0xFF3ec8ff.toInt(), 0xFFa78bfa.toInt(), 0xFFffd23f.toInt())
 
     // 4 worlds x 4 sections ke ring colours (neon / lava / space / ice)
-    private val WORLD_RING = arrayOf(
-        arrayOf(intArrayOf(80, 255, 170), intArrayOf(80, 200, 255), intArrayOf(170, 120, 255), intArrayOf(190, 150, 255)),
-        arrayOf(intArrayOf(255, 140, 60), intArrayOf(255, 180, 80), intArrayOf(255, 90, 60), intArrayOf(255, 210, 90)),
-        arrayOf(intArrayOf(150, 120, 255), intArrayOf(120, 180, 255), intArrayOf(200, 120, 255), intArrayOf(255, 150, 220)),
-        arrayOf(intArrayOf(140, 230, 255), intArrayOf(190, 240, 255), intArrayOf(120, 200, 255), intArrayOf(230, 250, 255))
+    // room colour per challenge: normal = green, fast = cyan, gap move = purple, invert = red
+    private val SECTION_RING = arrayOf(
+        intArrayOf(80, 255, 170),
+        intArrayOf(80, 200, 255),
+        intArrayOf(170, 120, 255),
+        intArrayOf(255, 95, 120)
     )
 
-    private fun worldIndex(): Int = (levelIndex / 10).coerceIn(0, 3)
-
-    private fun ringTheme(): IntArray = WORLD_RING[worldIndex()][curLevel()]
+    private fun ringTheme(): IntArray = SECTION_RING[curLevel()]
     private val HINT_TEXT = arrayOf("LEAN LEFT", "STAY CENTER", "LEAN RIGHT", "JUMP")
     private val HINT_ARROW = arrayOf("\u2190", "\u2022", "\u2192", "\u2191")
 
@@ -184,7 +184,8 @@ class GameView(context: Context) : View(context) {
         var resolved: Boolean = false,
         var hit: Boolean = false,
         val mul: Float = 1f,
-        var power: Int = -1
+        var power: Int = -1,
+        var altGap: Int = -1
     )
 
     // ---- state -------------------------------------------------------------
@@ -298,6 +299,7 @@ class GameView(context: Context) : View(context) {
     private var saveMsgUntil = 0.0
     private val endlessPlan = ArrayList<Int>()
     private var lastInvertEnd = 0
+    private var lastJumpAt = -10
     private var power = -1
     private var powerTimeLeft = 0.0
     private var powerWallsLeft = 0
@@ -418,7 +420,8 @@ class GameView(context: Context) : View(context) {
             }
             repeat(len) { endlessPlan.add(kind) }
             if (kind == KIND_REVERSE) lastInvertEnd = endlessPlan.size
-            repeat(5 + Random.nextInt(2)) { endlessPlan.add(KIND_NORMAL) }
+            val normalAfter = if (kind == KIND_REVERSE) 6 + Random.nextInt(3) else 5 + Random.nextInt(2)
+            repeat(normalAfter) { endlessPlan.add(KIND_NORMAL) }
         }
     }
 
@@ -473,20 +476,29 @@ class GameView(context: Context) : View(context) {
 
     private fun pickGap(index: Int, prev: Int): Int {
         if (index == 1) return GAP_RIGHT
-        if (index == 2) return GAP_JUMP
+        if (index == 2) { lastJumpAt = 2; return GAP_JUMP }
         if (index == 3) return GAP_LEFT
-        val bag = if (isReverse(index)) intArrayOf(GAP_LEFT, GAP_LEFT, GAP_RIGHT, GAP_RIGHT, GAP_CENTER)
+        // endless me jump walls ke beech kam se kam 3 walls (warna re-arm hone se pehle agla jump aa jata hai)
+        val jumpOk = !endless || index - lastJumpAt >= 4
+        val bag = if (isReverse(index) || !jumpOk) intArrayOf(GAP_LEFT, GAP_LEFT, GAP_RIGHT, GAP_RIGHT, GAP_CENTER)
         else intArrayOf(GAP_LEFT, GAP_LEFT, GAP_RIGHT, GAP_RIGHT, GAP_CENTER, GAP_JUMP)
         var g = bag[Random.nextInt(bag.size)]
         var guard = 0
         while (g == prev && guard++ < 5) g = bag[Random.nextInt(bag.size)]
+        if (g == GAP_JUMP) lastJumpAt = index
         return g
     }
 
     private fun spawnWall(index: Int, dist: Float = Z_FAR) {
         val prev = if (walls.isNotEmpty()) walls[walls.size - 1].gap else -1
         val mul = if (isSuperFast(index)) SUPER_FAST_MIN + Random.nextFloat() * (SUPER_FAST_MAX - SUPER_FAST_MIN) else 1f
-        val w = Wall(index, camZ + dist, pickGap(index, prev), mul = mul)
+        val picked = pickGap(index, prev)
+        val w = Wall(index, camZ + dist, picked, mul = mul)
+        // endless: dual wall - upar jump ka gap aur neeche ek floor gap (dono me se koi bhi)
+        if (endless && picked != GAP_JUMP && !isReverse(index) && kindOf(index) != KIND_MOVE && Random.nextInt(100) < 20) {
+            w.altGap = picked
+            w.gap = GAP_DUAL
+        }
         // power-up icon: ek time par sirf ek, aur pichhle ke baad 85-300 walls
         if (endless && power < 0 && index >= powerNextAt && walls.none { it.power >= 0 }) {
             w.power = Random.nextInt(5)
@@ -528,6 +540,7 @@ class GameView(context: Context) : View(context) {
         maxHits = 0
         endlessPlan.clear()
         lastInvertEnd = 0
+        lastJumpAt = -10
         extendEndlessPlan()
         power = -1
         powerTimeLeft = 0.0
@@ -636,13 +649,23 @@ class GameView(context: Context) : View(context) {
             GAP_LEFT -> l == -1
             GAP_RIGHT -> l == 1
             GAP_JUMP -> up
+            GAP_DUAL -> false
             // centre: thoda sa hilne par bhi pass, warna bich me chalti saans par hit lagta tha
             else -> abs(sideways) < CENTER_TOL
         }
     }
 
+    // dual wall: jump ka gap ho ya floor ka gap, dono me se koi bhi chalega
+    private fun passes(w: Wall): Boolean {
+        if (inGap(w.gap, w.index)) return true
+        if (w.gap == GAP_DUAL) return inGap(w.altGap, w.index)
+        return false
+    }
+
+    private fun inRect(r: FloatArray, x: Float, y: Float) = x > r[0] && x < r[1] && y > r[2] && y < r[3]
+
     private fun judge(w: Wall) {
-        var ok = inGap(w.gap, w.index)
+        var ok = passes(w)
         if (!ok && power == PWR_AUTO) ok = true                            // auto dodge
         if (!ok && power == PWR_RUSH) ok = true                           // rush = koi hit nahi
 
@@ -969,8 +992,9 @@ class GameView(context: Context) : View(context) {
                 levelShown = lv
                 sfxLevel()
             }
-            setCue(nearest.gap, nd)
-            if (nearest.gap != targetShown) targetShown = nearest.gap
+            val cueGap = if (nearest.gap == GAP_DUAL) nearest.altGap else nearest.gap
+            setCue(cueGap, nd)
+            if (cueGap != targetShown) targetShown = cueGap
             setReverse(isReverse(nearest.index))
         } else {
             hintShown = -1
@@ -1019,7 +1043,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun gapRectNow(w: Wall): FloatArray {
-        val to = gapRect(w.gap)
+        val to = if (w.gap == GAP_DUAL) gapRect(GAP_JUMP) else gapRect(w.gap)
         if (w.movedAt == 0.0 || w.prevGap < 0) return to
         val t = ((now - w.movedAt) / GAP_SLIDE_MS).toFloat()
         if (t >= 1f) return to
@@ -1464,9 +1488,9 @@ class GameView(context: Context) : View(context) {
         path.lineTo(px(W, fz), py(-H, fz)); path.lineTo(px(W, nz), py(-H, nz)); path.close()
         c.drawPath(path, fill)
 
-        // side walls (panels)
+        // side walls (panels) - section ka rang
         fill.shader = null
-        fill.color = 0xFF073c28.toInt()
+        fill.color = Color.rgb(r / 7, g2 / 7, b / 7)
         for (s in intArrayOf(-1, 1)) {
             path.reset()
             path.moveTo(px(s * W, nz), py(-H, nz)); path.lineTo(px(s * W, fz), py(-H, fz))
@@ -1528,6 +1552,13 @@ class GameView(context: Context) : View(context) {
             }
         }
         stroke.alpha = 255
+
+        // room tint: har challenge ka apna rang (normal me halka green)
+        if (curLevel() != 0) {
+            fill.shader = null
+            fill.color = Color.argb(24, r, g2, b)
+            c.drawRect(0f, 0f, cw, chh, fill)
+        }
     }
 
     private fun drawRing(c: Canvas, d: Float) {
@@ -1585,7 +1616,8 @@ class GameView(context: Context) : View(context) {
 
     private fun drawWall(c: Canvas, w: Wall, d: Float) {
         val g = gapRectNow(w)
-        val good = (w === nearestWall) && !w.resolved && inGap(w.gap, w.index)
+        val g2: FloatArray? = if (w.gap == GAP_DUAL) gapRect(w.altGap) else null
+        val good = (w === nearestWall) && !w.resolved && passes(w)
 
         for (rr in 0..2) {
             for (cc in 0..2) {
@@ -1595,7 +1627,8 @@ class GameView(context: Context) : View(context) {
                 val y1 = y0 + CH3
                 val tcx = (x0 + x1) / 2f
                 val tcy = (y0 + y1) / 2f
-                if (tcx > g[0] && tcx < g[1] && tcy > g[2] && tcy < g[3]) continue
+                if (inRect(g, tcx, tcy)) continue
+                if (g2 != null && inRect(g2, tcx, tcy)) continue
                 drawTile(c, x0, x1, y0, y1, d, w.hit, good)
             }
         }
@@ -1652,6 +1685,19 @@ class GameView(context: Context) : View(context) {
             stroke.alpha = 255
             stroke.strokeWidth = lw
             c.drawRect(gx0, gy0, gx1, gy1, stroke)
+        }
+
+        // dual wall: dusre (floor) gap ka frame
+        if (g2 != null) {
+            val ax0 = px(g2[0], d); val ay0 = py(g2[2], d)
+            val ax1 = px(g2[1], d); val ay1 = py(g2[3], d)
+            stroke.color = if (good) 0xFF38FF9A.toInt() else 0xFFFFD23F.toInt()
+            stroke.alpha = if (good) 110 else 90
+            stroke.strokeWidth = lw * 2.4f
+            c.drawRect(ax0, ay0, ax1, ay1, stroke)
+            stroke.alpha = 255
+            stroke.strokeWidth = lw
+            c.drawRect(ax0, ay0, ax1, ay1, stroke)
         }
 
         // outer frame
@@ -1821,6 +1867,11 @@ class GameView(context: Context) : View(context) {
             c.drawText(HINT_TEXT[shown], cx + 18f * dp, hy, txt)
             txt.textSize = 46f * sp
             c.drawText(HINT_ARROW[shown], cx - 105f * dp, hy, txt)
+            if (nw != null && nw.gap == GAP_DUAL) {
+                txt.textSize = 15f * sp
+                txt.color = 0xFF8EF7C4.toInt()
+                c.drawText("or JUMP", cx, hy - 34f * dp, txt)
+            }
 
             val bw = cw * 0.58f
             val by = hy + 14f * dp
@@ -2554,7 +2605,7 @@ class GameView(context: Context) : View(context) {
 
         // LEVELS card
         val cw2 = 300f * dp
-        val ch2 = 190f * dp
+        val ch2 = 210f * dp
         val x0 = cx - cw2 / 2f
         val y1 = chh * 0.22f
         levelsCard.set(x0, y1, x0 + cw2, y1 + ch2)
@@ -2564,18 +2615,29 @@ class GameView(context: Context) : View(context) {
         stroke.strokeWidth = 2f * dp
         c.drawRoundRect(levelsCard, 22f * dp, 22f * dp, stroke)
 
-        txt.textSize = 40f * sp
+        // grid icon (3 x 3 squares)
+        val ic = 12f * dp
+        val ig = 4f * dp
+        val gx0 = cx - (ic * 3 + ig * 2) / 2f
+        val gy0 = y1 + 26f * dp
+        for (r in 0..2) for (col in 0..2) {
+            rect.set(gx0 + col * (ic + ig), gy0 + r * (ic + ig), gx0 + col * (ic + ig) + ic, gy0 + r * (ic + ig) + ic)
+            fill.color = if (r == 1 && col == 1) 0xFF5EEAD4.toInt() else 0x335EEAD4
+            c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
+        }
+
+        txt.textSize = 36f * sp
         txt.color = 0xFF5EEAD4.toInt()
-        c.drawText("LEVELS", cx, y1 + 78f * dp, txt)
-        txt.textSize = 14f * sp
+        c.drawText("LEVELS", cx, y1 + 128f * dp, txt)
+        txt.textSize = 13f * sp
         txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("50 levels  -  a new challenge every level", cx, y1 + 112f * dp, txt)
+        c.drawText("50 levels  -  a new challenge every level", cx, y1 + 158f * dp, txt)
         txt.textSize = 13f * sp
         txt.color = 0xFF9FE8D2.toInt()
-        c.drawText("clear a level, move ahead", cx, y1 + 136f * dp, txt)
+        c.drawText("current: level " + (currentLevelIndex() + 1), cx, y1 + 182f * dp, txt)
 
-        // LIMITLESS card
-        val y2 = chh * 0.48f
+        // ENDLESS card
+        val y2 = chh * 0.50f
         soonCard.set(x0, y2, x0 + cw2, y2 + ch2)
         fill.color = 0x1AFFD23F
         c.drawRoundRect(soonCard, 22f * dp, 22f * dp, fill)
@@ -2583,15 +2645,21 @@ class GameView(context: Context) : View(context) {
         stroke.strokeWidth = 2f * dp
         c.drawRoundRect(soonCard, 22f * dp, 22f * dp, stroke)
 
-        txt.textSize = 36f * sp
+        // infinity icon (two loops)
+        stroke.color = 0xFFFFD23F.toInt()
+        stroke.strokeWidth = 4f * dp
+        c.drawCircle(cx - 13f * dp, y2 + 46f * dp, 15f * dp, stroke)
+        c.drawCircle(cx + 13f * dp, y2 + 46f * dp, 15f * dp, stroke)
+
+        txt.textSize = 34f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText("ENDLESS", cx, y2 + 78f * dp, txt)
-        txt.textSize = 14f * sp
+        c.drawText("ENDLESS", cx, y2 + 128f * dp, txt)
+        txt.textSize = 13f * sp
         txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("endless walls  -  no limit", cx, y2 + 112f * dp, txt)
+        c.drawText("endless walls  -  no limit", cx, y2 + 158f * dp, txt)
         txt.textSize = 13f * sp
         txt.color = 0xFF9FE8D2.toInt()
-        c.drawText("best: " + (if (endlessBest >= 0) endlessBest.toString() else "--"), cx, y2 + 136f * dp, txt)
+        c.drawText("best: " + (if (endlessBestScore >= 0) endlessBestScore.toString() else "--"), cx, y2 + 182f * dp, txt)
 
         drawTopBack(c, backBtn)
     }
