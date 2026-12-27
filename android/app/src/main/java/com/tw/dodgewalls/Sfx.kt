@@ -24,6 +24,10 @@ class Sfx {
     private val rate = 22050
     private val handler = Handler(Looper.getMainLooper())
 
+    // short sounds are built + started on a background thread, so the game loop never hitches
+    private val bgThread = android.os.HandlerThread("sfx").apply { start() }
+    private val bg = Handler(bgThread.looper)
+
     /** master switch (settings SOUND toggle) */
     var enabled = true
 
@@ -91,6 +95,10 @@ class Sfx {
 
     private fun play(buf: ShortArray) {
         if (!enabled) return
+        bg.post { playNow(buf) }
+    }
+
+    private fun playNow(buf: ShortArray) {
         try {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -113,7 +121,7 @@ class Sfx {
             track.setVolume(volume)
             track.play()
             val ms = (buf.size * 1000L / rate) + 120
-            handler.postDelayed({
+            bg.postDelayed({
                 try { track.stop(); track.release() } catch (e: Exception) { /* ignore */ }
             }, ms)
         } catch (e: Exception) { /* sound is a nice-to-have */ }

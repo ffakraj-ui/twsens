@@ -171,6 +171,7 @@ class MainActivity : ComponentActivity() {
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .setTargetResolution(android.util.Size(320, 240))
                         .build()
                     analysis.setAnalyzer(executor) { image -> analyze(image) }
                     analysisUseCase = analysis
@@ -196,7 +197,7 @@ class MainActivity : ComponentActivity() {
             image.close()
             return
         }
-        if (t - lastDetect < 25) {   // up to ~40 fps, backpressure drops the rest
+        if (t - lastDetect < 12) {   // as fast as detection allows, backpressure drops the rest
             image.close()
             return
         }
@@ -251,7 +252,9 @@ class MainActivity : ComponentActivity() {
                 val x = f[1].x()
                 val y = (f[1].y() + f[168].y() + f[152].y()) / 3f
                 val fw = kotlin.math.abs(f[454].x() - f[234].x())
-                runOnUiThread { gameView.onFace(x, y, fw) }
+                val noseY = f[1].y()
+                val faceH = kotlin.math.abs(f[152].y() - f[10].y()).coerceAtLeast(0.03f)
+                runOnUiThread { gameView.onFace(x, y, fw, noseY, faceH) }
             } else {
                 runOnUiThread { gameView.onNoFace() }
             }

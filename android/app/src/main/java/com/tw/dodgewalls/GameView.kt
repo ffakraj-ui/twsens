@@ -48,8 +48,8 @@ class GameView(context: Context) : View(context) {
     private val GONE_Z = 0.3f
     private val RING_STEP = 1.3f
     private val LEAN_TH = 0.03f
-    private val JUMP_TH = 0.016f
-    private val JUMP_MS = 900.0        // ek jump kitni der chalti hai
+    private val JUMP_TH = 0.16f          // face height ka 16%
+    private val JUMP_MS = 1500.0       // max jump hold
     private val CALIB_MS = 1800.0
     private val COUNTDOWN_S = 3
     private val GAP_MOVE_Z = 5.6f
@@ -264,6 +264,12 @@ class GameView(context: Context) : View(context) {
     private var calibN = 0
     private var faceSeen = false
     private var faceW = 0.2f
+    private var noseYNow = 0.5f
+    private var faceHNow = 0.2f
+    private var baseNoseY = 0.5f
+    private var baseFaceH = 0.2f
+    private var calibNose = 0f
+    private var calibFaceH = 0f
     private var baseFaceW = 0f
     private var lastFaceAt = 0.0
     private var autoPaused = false
@@ -537,7 +543,12 @@ class GameView(context: Context) : View(context) {
         calibStart = 0.0
         calibSx = 0f
         calibSy = 0f
+        calibNose = 0f
+        calibFaceH = 0f
         calibN = 0
+        liftSm = 0f
+        up = false
+        jumpArmed = true
         setPhase(PHASE_CALIB)
     }
 
@@ -617,7 +628,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun leanTh(): Float = LEAN_TH * sensMul() * faceScale()
-    private fun jumpTh(): Float = JUMP_TH * sensMul() * faceScale()
+    private fun jumpTh(): Float = JUMP_TH * sensMul()
 
     private fun inGap(gap: Int, index: Int): Boolean {
         val l = if (isReverse(index)) -lean else lean
@@ -765,21 +776,30 @@ class GameView(context: Context) : View(context) {
 
     // ---- head input (from MainActivity) ------------------------------------
 
-    fun onFace(x: Float, y: Float, w: Float) {
+    fun onFace(x: Float, y: Float, w: Float, noseY: Float = 0.5f, faceH: Float = 0.2f) {
         faceSeen = true
         faceW = w
+        noseYNow = noseY
+        faceHNow = faceH
         lastFaceAt = now
         cameraDenied = false
         if (phase == PHASE_CALIB) {
             if (calibStart == 0.0) calibStart = now
             calibSx += x
             calibSy += y
+            calibNose += noseY
+            calibFaceH += faceH
             calibN++
             if (calibN == 1) baseFaceW = w
             if (now - calibStart >= CALIB_MS && calibN >= 3) {
                 baseX = calibSx / calibN
                 baseY = calibSy / calibN
                 baseFaceW = w
+                baseNoseY = calibNose / calibN
+                baseFaceH = calibFaceH / calibN
+                liftSm = 0f
+                up = false
+                jumpArmed = true
                 setPhase(PHASE_COUNT)
                 countdownAt = now
             }
@@ -808,21 +828,26 @@ class GameView(context: Context) : View(context) {
             raw < -lt * 0.55f -> -1
             else -> 0
         }
-        val lift = baseY - headY
-        liftSm += (lift - liftSm) * 0.7f
+        // lift: nose tip + face centre, dono face height ke hisaab se (paas / door se farak nahi)
+        val fh = max(0.05f, faceHNow)
+        val lift = max((baseNoseY - noseYNow) / fh, (baseY - headY) / fh)
+        liftSm += (lift - liftSm) * 0.75f
 
-        // jump = one shot: it lasts JUMP_MS then comes back down on its own,
-        // and the head has to come down again before the next jump
+        // jump: sar jitna upar, utna upar; neeche aate hi band (max 1.5 s)
+        val jt = jumpTh()
         if (up) {
-            if (now - upAt > JUMP_MS) up = false
+            if (liftSm < jt * 0.45f || now - upAt > JUMP_MS) {
+                up = false
+                if (liftSm < jt * 0.45f) jumpArmed = true
+            }
         } else if (jumpArmed) {
-            if (liftSm > jumpTh()) {
+            if (liftSm > jt) {
                 up = true
                 upAt = now
                 jumpArmed = false
                 sfxJump()
             }
-        } else if (liftSm < jumpTh() * 0.45f) {
+        } else if (liftSm < jt * 0.45f) {
             jumpArmed = true
         }
 
