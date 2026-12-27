@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
             previewView.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
         }
         previewView.visibility =
-            if (gameView.isLiveCamOn()) android.view.View.VISIBLE else android.view.View.GONE
+            if (gameView.isPreviewVisible()) android.view.View.VISIBLE else android.view.View.GONE
 
         // load the face model on a background thread so the first tap is instant
         executor.execute { loadLandmarker() }
