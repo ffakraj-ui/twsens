@@ -20,8 +20,12 @@ class Sfx {
     private val rate = 22050
     private val handler = Handler(Looper.getMainLooper())
 
-    /** master switch (home screen SOUND toggle) */
+    /** master switch (settings SOUND toggle) */
     var enabled = true
+
+    /** 0..1 volume (settings slider) */
+    var volume = 1f
+        set(v) { field = v.coerceIn(0f, 1f); try { music?.setVolume(0.55f * field) } catch (e: Exception) { } }
 
     /** simple tone with an exponential slide, soft attack and decay */
     private fun tone(
@@ -98,6 +102,7 @@ class Sfx {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
             track.write(buf, 0, buf.size)
+            track.setVolume(volume)
             track.play()
             val ms = (buf.size * 1000L / rate) + 120
             handler.postDelayed({
@@ -223,7 +228,7 @@ class Sfx {
                     .build()
                 track.write(buf, 0, buf.size)
                 track.setLoopPoints(0, buf.size, -1)
-                track.setVolume(0.55f)
+                track.setVolume(0.55f * volume)
                 track.play()
                 music = track
             } catch (e: Exception) { /* ignore */ }
