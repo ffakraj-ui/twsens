@@ -45,6 +45,7 @@ class GameView(context: Context) : View(context) {
     private val RING_STEP = 1.3f
     private val LEAN_TH = 0.03f
     private val JUMP_TH = 0.03f
+    private val JUMP_MS = 700.0        // ek jump kitni der chalti hai
     private val CALIB_MS = 3000.0
     private val COUNTDOWN_S = 3
     private val GAP_MOVE_Z = 5.6f
@@ -113,6 +114,8 @@ class GameView(context: Context) : View(context) {
     private var baseY = 0.5f
     private var sideways = 0f
     private var liftSm = 0f
+    private var jumpArmed = true
+    private var upAt = 0.0
 
     private var camX = 0f
     private var camXTarget = 0f
@@ -299,7 +302,7 @@ class GameView(context: Context) : View(context) {
             GAP_LEFT -> l == -1
             GAP_RIGHT -> l == 1
             GAP_JUMP -> up
-            else -> l == 0 && !up
+            else -> l == 0
         }
     }
 
@@ -368,15 +371,28 @@ class GameView(context: Context) : View(context) {
         val dx = headX - baseX
         val raw = -dx
         lean = when {
-            raw > LEAN_TH -> 1
-            raw < -LEAN_TH -> -1
+            raw > LEAN_TH * 0.55f -> 1
+            raw < -LEAN_TH * 0.55f -> -1
             else -> 0
         }
         val lift = baseY - headY
         liftSm += (lift - liftSm) * 0.7f
-        val wasUp = up
-        up = if (up) liftSm > JUMP_TH * 0.4f else liftSm > JUMP_TH
-        if (up && !wasUp) sfxJump()
+
+        // jump = one shot: it lasts JUMP_MS then comes back down on its own,
+        // and the head has to come down again before the next jump
+        if (up) {
+            if (now - upAt > JUMP_MS) up = false
+        } else if (jumpArmed) {
+            if (liftSm > JUMP_TH) {
+                up = true
+                upAt = now
+                jumpArmed = false
+                sfxJump()
+            }
+        } else if (liftSm < JUMP_TH * 0.45f) {
+            jumpArmed = true
+        }
+
         sideways = raw
 
         // reverse walls: the camera is inverted
@@ -414,7 +430,12 @@ class GameView(context: Context) : View(context) {
 
         if (nextWall <= TOTAL) {
             val lastDist = if (walls.isEmpty()) Z_FAR else walls[walls.size - 1].worldZ - camZ
-            if (walls.isEmpty() || lastDist <= Z_FAR - SPACING) spawnWall(nextWall++)
+            if (walls.isEmpty() || lastDist <= Z_FAR - SPACING) {
+                val idx = nextWall++
+                // challenge shuru hone se pehle thoda extra gap, taki koi wall paas na aaye
+                val isChallengeStart = idx == LEVEL_FROM[2] || idx == REVERSE_FROM
+                spawnWall(idx, if (isChallengeStart) Z_FAR + SPACING * 0.9f else Z_FAR)
+            }
         }
 
         var nearest: Wall? = null
@@ -711,8 +732,8 @@ class GameView(context: Context) : View(context) {
         }
 
         // long seams: floor/ceiling columns + wall rows (3 panels high, like the video)
-        for (i in 0..4) {
-            val x = -W + (2 * W) * i / 4f
+        for (i in 0..3) {
+            val x = -W + i * CW3
             c.drawLine(px(x, 0.4f), py(H, 0.4f), px(x, 30f), py(H, 30f), stroke)
             c.drawLine(px(x, 0.4f), py(-H, 0.4f), px(x, 30f), py(-H, 30f), stroke)
         }
@@ -1096,68 +1117,109 @@ class GameView(context: Context) : View(context) {
         c.drawRect(0f, 0f, cw, chh, fill)
         fill.shader = null
 
-        // subtle moving glow ring behind the title
+        // soft pulsing glow behind the title
         val glow = 0.5f + 0.5f * sin((now / 1000.0) * 1.6).toFloat()
-        fill.color = Color.argb((40 * glow).toInt(), 94, 234, 212)
-        c.drawCircle(cx, chh * 0.22f, 150f * dp + 20f * dp * glow, fill)
+        fill.color = Color.argb((34 * glow).toInt(), 94, 234, 212)
+        c.drawCircle(cx, chh * 0.20f, 170f * dp + 24f * dp * glow, fill)
 
+        // top tag
         txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 24f * sp
+        txt.textSize = 11f * sp
+        txt.color = 0x995EEAD4.toInt()
+        c.drawText("H E A D   C O N T R O L   G A M E", cx, chh * 0.075f, txt)
+
+        // title
+        txt.textSize = 22f * sp
         txt.color = Color.WHITE
-        c.drawText("DODGE WITH YOUR", cx, chh * 0.18f, txt)
-        txt.textSize = 56f * sp
+        c.drawText("DODGE WITH YOUR", cx, chh * 0.135f, txt)
+        txt.textSize = 58f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText("REAL HEAD", cx, chh * 0.18f + 60f * sp, txt)
+        c.drawText("REAL HEAD", cx, chh * 0.135f + 62f * sp, txt)
 
-        txt.textSize = 14f * sp
-        txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.36f, txt)
-        c.drawText("100 walls  -  don't hit them", cx, chh * 0.36f + 22f * sp, txt)
+        // thin divider
+        fill.color = 0x335EEAD4
+        c.drawRect(cx - 60f * dp, chh * 0.245f, cx + 60f * dp, chh * 0.245f + 2f * dp, fill)
 
+        // BEST SCORE card
+        val cardW = 250f * dp
+        val cardH = 86f * dp
+        val cardTop = chh * 0.29f
+        rect.set(cx - cardW / 2f, cardTop, cx + cardW / 2f, cardTop + cardH)
+        fill.color = 0x14FFFFFF
+        c.drawRoundRect(rect, 18f * dp, 18f * dp, fill)
+        stroke.color = 0xFF5EEAD4.toInt()
+        stroke.alpha = 120
+        stroke.strokeWidth = 1.5f * dp
+        c.drawRoundRect(rect, 18f * dp, 18f * dp, stroke)
+        stroke.alpha = 255
+
+        txt.textSize = 11f * sp
+        txt.color = 0xAA9FE8D2.toInt()
+        c.drawText("BEST SCORE", cx, cardTop + 24f * dp, txt)
+        txt.textSize = 30f * sp
+        txt.color = 0xFF5EEAD4.toInt()
         if (bestHits >= 0) {
-            txt.textSize = 16f * sp
-            txt.color = 0xFF5EEAD4.toInt()
-            c.drawText("BEST: " + bestHits + " hits", cx, chh * 0.36f + 60f * sp, txt)
+            c.drawText(bestHits.toString(), cx, cardTop + 62f * dp, txt)
+            txt.textSize = 12f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText("hits", cx, cardTop + 78f * dp, txt)
+        } else {
+            txt.textSize = 20f * sp
+            c.drawText("--", cx, cardTop + 58f * dp, txt)
+            txt.textSize = 12f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText("no run yet", cx, cardTop + 78f * dp, txt)
         }
 
         // pulsing PLAY button
-        val pulse = 1f + 0.035f * sin((now / 1000.0) * 4.0).toFloat()
-        val bw = 230f * dp * pulse
-        val bh = 66f * dp * pulse
-        playBtn.set(cx - bw / 2f, chh * 0.56f - bh / 2f, cx + bw / 2f, chh * 0.56f + bh / 2f)
+        val pulse = 1f + 0.03f * sin((now / 1000.0) * 4.0).toFloat()
+        val bw = 240f * dp * pulse
+        val bh = 68f * dp * pulse
+        playBtn.set(cx - bw / 2f, chh * 0.50f - bh / 2f, cx + bw / 2f, chh * 0.50f + bh / 2f)
 
         stroke.color = 0xFF5EEAD4.toInt()
-        stroke.alpha = 60
-        stroke.strokeWidth = 14f * dp
-        c.drawRoundRect(playBtn, 18f * dp, 18f * dp, stroke)
+        stroke.alpha = 70
+        stroke.strokeWidth = 16f * dp
+        c.drawRoundRect(playBtn, 20f * dp, 20f * dp, stroke)
         stroke.alpha = 255
 
         fill.color = 0xFF5EEAD4.toInt()
-        c.drawRoundRect(playBtn, 18f * dp, 18f * dp, fill)
-        txt.textSize = 27f * sp * pulse
+        c.drawRoundRect(playBtn, 20f * dp, 20f * dp, fill)
+        txt.textSize = 28f * sp * pulse
         txt.color = 0xFF04211C.toInt()
-        c.drawText("PLAY", cx, playBtn.centerY() + 9f * sp, txt)
+        c.drawText("PLAY", cx, playBtn.centerY() + 10f * sp, txt)
 
-        // HOW TO PLAY
-        howBtn.set(cx - 110f * dp, chh * 0.68f, cx + 110f * dp, chh * 0.68f + 46f * dp)
+        // two small buttons in one row: HOW TO PLAY | SOUND
+        val gap = 12f * dp
+        val smallW = 118f * dp
+        val smallH = 48f * dp
+        val rowTop = chh * 0.60f
+        howBtn.set(cx - smallW - gap / 2f, rowTop, cx - gap / 2f, rowTop + smallH)
+        soundBtn.set(cx + gap / 2f, rowTop, cx + smallW + gap / 2f, rowTop + smallH)
+
         fill.color = 0x1AFFFFFF
-        c.drawRoundRect(howBtn, 12f * dp, 12f * dp, fill)
-        stroke.color = 0x66FFFFFF
-        stroke.strokeWidth = 1.5f * dp
-        c.drawRoundRect(howBtn, 12f * dp, 12f * dp, stroke)
-        txt.textSize = 15f * sp
-        txt.color = 0xFFE6FFF4.toInt()
-        c.drawText("HOW TO PLAY", cx, howBtn.centerY() + 5f * sp, txt)
+        c.drawRoundRect(howBtn, 14f * dp, 14f * dp, fill)
+        stroke.color = 0x55FFFFFF
+        stroke.strokeWidth = 1.2f * dp
+        c.drawRoundRect(howBtn, 14f * dp, 14f * dp, stroke)
 
-        // sound toggle
-        soundBtn.set(cx - 90f * dp, chh * 0.68f + 60f * dp, cx + 90f * dp, chh * 0.68f + 96f * dp)
+        c.drawRoundRect(soundBtn, 14f * dp, 14f * dp, fill)
+        stroke.color = if (soundOn) 0x995EEAD4.toInt() else 0x55FFFFFF
+        c.drawRoundRect(soundBtn, 14f * dp, 14f * dp, stroke)
+
         txt.textSize = 13f * sp
+        txt.color = 0xFFE6FFF4.toInt()
+        c.drawText("HOW TO PLAY", howBtn.centerX(), howBtn.centerY() + 5f * sp, txt)
         txt.color = if (soundOn) 0xFF5EEAD4.toInt() else 0xFF8B9AAB.toInt()
-        c.drawText(if (soundOn) "SOUND: ON" else "SOUND: OFF", cx, soundBtn.centerY() + 5f * sp, txt)
+        c.drawText(if (soundOn) "SOUND ON" else "SOUND OFF", soundBtn.centerX(), soundBtn.centerY() + 5f * sp, txt)
 
+        // footer
+        txt.textSize = 12f * sp
+        txt.color = 0xFF7FA596.toInt()
+        c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.72f, txt)
         txt.textSize = 11f * sp
-        txt.color = 0xFF6F8F80.toInt()
-        c.drawText("Camera permission chahiye - video phone se bahar nahi jaata", cx, chh * 0.92f, txt)
+        txt.color = 0xFF5C7A6D.toInt()
+        c.drawText("100 walls  -  camera stays on the phone", cx, chh * 0.90f, txt)
     }
 
     private fun drawHowTo(c: Canvas) {

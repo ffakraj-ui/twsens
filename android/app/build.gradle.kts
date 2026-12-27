@@ -15,11 +15,21 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            // ek hi fixed key: har naya build purane app ke upar update ho jayega
+            storeFile = file("dodgewalls.p12")
+            storePassword = "dodgewalls123"
+            keyAlias = "dodgewalls"
+            keyPassword = "dodgewalls123"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // debug key se sign hota hai, taki APK seedha install ho jaye
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
