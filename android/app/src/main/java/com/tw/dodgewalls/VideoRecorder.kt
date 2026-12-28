@@ -345,50 +345,43 @@ class VideoRecorder(private val context: Context) {
             c.restore()
         }
 
-        // ---- scorecard (top-left, small + transparent overlay) ----
-        val card = rectF.apply { set(16f, 16f, 318f, 150f) }
-        fill.color = 0x9918203C.toInt()
-        c.drawRoundRect(card, 20f, 20f, fill)
-        line.color = 0x99FF4F7B.toInt()
-        line.strokeWidth = 2.5f
-        c.drawRoundRect(card, 20f, 20f, line)
+        // ---- scorecard: transparent, sirf cyan outline + text (kuch bhi cover nahi hota) ----
+        line.color = 0xFF3DD6F5.toInt()
+        line.strokeWidth = 3.5f
+        rectF.set(16f, 16f, 330f, 180f)
+        c.drawRoundRect(rectF, 22f, 22f, line)
 
         text.textAlign = Paint.Align.LEFT
         text.textSize = 30f
         text.color = 0xFF3DD6F5.toInt()
         c.drawText(levelText, 34f, 58f, text)
 
-        text.textAlign = Paint.Align.RIGHT
-        text.textSize = 24f
+        text.textSize = 22f
         text.color = 0xFFFFD34D.toInt()
-        c.drawText("SCORE " + score, 300f, 56f, text)
+        c.drawText("SCORE " + score, 34f, 92f, text)
 
-        text.textAlign = Paint.Align.LEFT
-        text.textSize = 19f
-        text.color = 0xCCFFFFFF.toInt()
-        c.drawText(label, 34f, 90f, text)
+        text.textSize = 18f
+        text.color = Color.WHITE
+        c.drawText(label, 34f, 118f, text)
 
-        // progress bar
-        fill.color = 0x552A3358
-        rectF.set(34f, 100f, 300f, 110f)
+        fill.color = 0x662A3358
+        rectF.set(34f, 128f, 310f, 138f)
         c.drawRoundRect(rectF, 5f, 5f, fill)
         fill.color = 0xFFFFD34D.toInt()
-        rectF.set(34f, 100f, 34f + 266f * progress.coerceIn(0f, 1f), 110f)
+        rectF.set(34f, 128f, 34f + 276f * progress.coerceIn(0f, 1f), 138f)
         c.drawRoundRect(rectF, 5f, 5f, fill)
 
         if (hearts >= 0) {
             for (i in 0 until 10) {
                 fill.color = if (i < hearts) 0xFFFF4D7D.toInt() else 0x44FFFFFF
-                c.drawCircle(40f + i * 27f, 130f, 7f, fill)
+                c.drawCircle(42f + i * 27f, 158f, 7f, fill)
             }
         }
 
-        // ---- player cam, 9:16, small overlay bottom-right ----
+        // ---- player cam, 9:16, small overlay bottom-right (pink border) ----
         val cw9 = 150f
         val ch9 = cw9 * 16f / 9f          // 267
         val cp = rectF.apply { set(W - 16f - cw9, H - 16f - ch9, W - 16f, H - 16f) }
-        fill.color = 0xCC0B1024.toInt()
-        c.drawRoundRect(cp, 16f, 16f, fill)
         if (cam != null) {
             c.save()
             path.reset()
@@ -404,24 +397,20 @@ class VideoRecorder(private val context: Context) {
             c.drawBitmap(cam, null, r2, null)
             c.restore()
         }
-        line.color = 0xFF3DD6F5.toInt()
+        line.color = 0xFFFF4F7B.toInt()
         line.strokeWidth = 3.5f
         c.drawRoundRect(cp, 16f, 16f, line)
-        drawTag(c, cp.left + 8f, cp.top + 8f, "REACTION", 0xFF3DD6F5.toInt(), 13f)
-
-        // ---- game tag (top, right of the scorecard) ----
-        drawTag(c, 334f, 22f, "GAME", 0xFFFF4F7B.toInt(), 16f)
 
         // ---- bottom-left: logo + name + by TW ----
         val ic = appIcon
-        if (ic != null) c.drawBitmap(ic, null, RectF(20f, 1208f, 72f, 1260f), null)
+        if (ic != null) c.drawBitmap(ic, null, RectF(20f, 1206f, 64f, 1250f), null)
         text.textAlign = Paint.Align.LEFT
-        text.textSize = 25f
-        text.color = Color.WHITE
-        c.drawText("DODGE THE WALLS", 84f, 1240f, text)
-        text.textSize = 18f
-        text.color = 0xFF9AA6D0.toInt()
-        c.drawText("by TW", 84f, 1268f, text)
+        text.textSize = 24f
+        text.color = 0xFFFFD34D.toInt()
+        c.drawText("DODGE THE WALLS", 74f, 1232f, text)
+        text.textSize = 17f
+        text.color = 0xFFE6ECFF.toInt()
+        c.drawText("by TW", 74f, 1258f, text)
         text.textAlign = Paint.Align.CENTER
     }
 
