@@ -332,17 +332,22 @@ class VideoRecorder(private val context: Context) {
         fill.color = 0xFF10162E.toInt()
         c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fill)
 
-        // subtle grid
-        line.color = 0x14FFFFFF
-        line.strokeWidth = 1.5f
-        var gx = 0f
-        while (gx < W) { c.drawLine(gx, 0f, gx, H.toFloat(), line); gx += 60f }
-        var gy = 0f
-        while (gy < H) { c.drawLine(0f, gy, W.toFloat(), gy, line); gy += 60f }
+        // ---- the game fills the whole frame ----
+        if (game != null) {
+            c.save()
+            val sc = maxOf(W.toFloat() / game.width, H.toFloat() / game.height)
+            val dw = game.width * sc
+            val dh = game.height * sc
+            val dx = W / 2f - dw / 2f
+            val dy = H / 2f - dh / 2f
+            val r2 = RectF(dx, dy, dx + dw, dy + dh)
+            c.drawBitmap(game, null, r2, null)
+            c.restore()
+        }
 
-        // ---- scorecard (top-left, compact) ----
+        // ---- scorecard (top-left, compact overlay) ----
         val card = rectF.apply { set(20f, 20f, 396f, 404f) }
-        fill.color = 0xFF18203C.toInt()
+        fill.color = 0xE618203C.toInt()
         c.drawRoundRect(card, 26f, 26f, fill)
         line.color = 0xFFFF4F7B.toInt()
         line.strokeWidth = 4f
@@ -383,10 +388,10 @@ class VideoRecorder(private val context: Context) {
             }
         }
 
-        // ---- player cam, 9:16 (top-right) ----
-        val cw9 = 290f
-        val ch9 = cw9 * 16f / 9f          // 515.5
-        val cp = rectF.apply { set(W - 20f - cw9, 20f, W - 20f, 20f + ch9) }
+        // ---- player cam, 9:16, bottom-right overlay ----
+        val cw9 = 260f
+        val ch9 = cw9 * 16f / 9f          // 462
+        val cp = rectF.apply { set(W - 20f - cw9, H - 20f - ch9, W - 20f, H - 20f) }
         fill.color = 0xFF0B1024.toInt()
         c.drawRoundRect(cp, 24f, 24f, fill)
         if (cam != null) {
@@ -407,42 +412,21 @@ class VideoRecorder(private val context: Context) {
         line.color = 0xFF3DD6F5.toInt()
         line.strokeWidth = 5f
         c.drawRoundRect(cp, 24f, 24f, line)
-        drawTag(c, cp.left + 14f, cp.top + 14f, "REACTION", 0xFF3DD6F5.toInt())
+        drawTag(c, cp.left + 12f, cp.top + 12f, "REACTION", 0xFF3DD6F5.toInt())
 
-        // ---- game fills the bottom ----
-        val gp = rectF.apply { set(0f, 552f, W.toFloat(), 1212f) }
-        fill.color = 0xFF0B1024.toInt()
-        c.drawRect(gp, fill)
-        if (game != null) {
-            c.save()
-            path.reset()
-            path.addRoundRect(gp, 0f, 0f, Path.Direction.CW)
-            c.clipPath(path)
-            val sc = maxOf(gp.width() / game.width, gp.height() / game.height)
-            val dw = game.width * sc
-            val dh = game.height * sc
-            val dx = gp.centerX() - dw / 2f
-            val dy = gp.centerY() - dh / 2f
-            val r2 = RectF(dx, dy, dx + dw, dy + dh)
-            c.drawBitmap(game, null, r2, null)
-            c.restore()
-        }
-        line.color = 0xFFFF4F7B.toInt()
-        line.strokeWidth = 4f
-        c.drawRect(gp, line)
-        drawTag(c, 16f, 566f, "GAME", 0xFFFF4F7B.toInt())
+        // ---- game tag (top, right of the scorecard) ----
+        drawTag(c, 412f, 26f, "GAME", 0xFFFF4F7B.toInt())
 
-        // ---- bottom: logo + name + by TW ----
+        // ---- bottom-left: logo + name + by TW ----
         val ic = appIcon
-        if (ic != null) c.drawBitmap(ic, null, RectF(20f, 1222f, 68f, 1270f), null)
+        if (ic != null) c.drawBitmap(ic, null, RectF(20f, 1208f, 72f, 1260f), null)
         text.textAlign = Paint.Align.LEFT
-        text.textSize = 24f
+        text.textSize = 25f
         text.color = Color.WHITE
-        c.drawText("DODGE THE WALLS", 82f, 1258f, text)
-        text.textAlign = Paint.Align.RIGHT
-        text.textSize = 22f
+        c.drawText("DODGE THE WALLS", 84f, 1240f, text)
+        text.textSize = 18f
         text.color = 0xFF9AA6D0.toInt()
-        c.drawText("by TW", W - 20f, 1258f, text)
+        c.drawText("by TW", 84f, 1268f, text)
         text.textAlign = Paint.Align.CENTER
     }
 
