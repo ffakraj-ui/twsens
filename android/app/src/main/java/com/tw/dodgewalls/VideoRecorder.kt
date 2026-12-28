@@ -33,11 +33,12 @@ import java.nio.ByteBuffer
 class VideoRecorder(private val context: Context) {
 
     companion object {
-        const val W = 540
-        const val H = 960
+        const val W = 720
+        const val H = 1280
         const val FPS = 15
         const val MAX_FRAMES = 30 * FPS
-        const val BITRATE = 2_000_000
+        const val FULL_MAX_FRAMES = 6 * 60 * FPS      // full video capped at 6 minutes
+        const val BITRATE = 4_000_000
         const val AUDIO_RATE = 22050
     }
 
@@ -52,12 +53,17 @@ class VideoRecorder(private val context: Context) {
     private var frameIndex = 0L
     private var frozen = false
     private var active = false
+    private var fullMode = false
+    private var lastGame: Bitmap? = null
 
     private val lock = Any()
     private var inGame: Bitmap? = null
     private var inCam: Bitmap? = null
     private var inLabel = ""
+    private var inLevel = ""
     private var inProgress = 0f
+    private var inHearts = 0
+    private var inScore = 0
     private var pending = false
 
     private val composite: Bitmap by lazy { Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888) }
@@ -76,10 +82,11 @@ class VideoRecorder(private val context: Context) {
     // ---- public API ---------------------------------------------------------
 
     /** start a fresh rolling buffer for a new run */
-    fun startRun() {
+    fun startRun(full: Boolean = false) {
         handler.post {
             try {
                 resetInternal()
+                fullMode = full
                 startEncoder()
             } catch (e: Exception) {
                 active = false
@@ -88,7 +95,10 @@ class VideoRecorder(private val context: Context) {
     }
 
     /** called on the UI thread; copies the frames and hands them to the worker */
-    fun offerFrame(game: Bitmap, cam: Bitmap?, label: String, progress: Float) {
+    fun offerFrame(
+        game: Bitmap, cam: Bitmap?,
+        levelText: String, label: String, progress: Float, hearts: Int, score: Int
+    ) {
         if (!active) return
         synchronized(lock) {
             if (pending) return                    // worker still busy: drop this frame
@@ -108,7 +118,10 @@ class VideoRecorder(private val context: Context) {
                     Canvas(cb).drawBitmap(cam, 0f, 0f, null)
                 }
                 inLabel = label
+                inLevel = levelText
                 inProgress = progress
+                inHearts = hearts
+                inScore = score
                 pending = true
                 handler.post { work() }
             } catch (e: Exception) { }
@@ -117,7 +130,13 @@ class VideoRecorder(private val context: Context) {
 
     /** run is over: stop trimming so the end card can be appended */
     fun freeze() {
-        handler.post { frozen = true }
+        handler.post {
+            frozen = true
+            try {
+                val lg = lastGame ?: Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888).also { lastGame = it }
+                Canvas(lg).drawBitmap(composite, 0f, 0f, null)
+            } catch (e: Exception) { }
+        }
     }
 
     /** save the last 30 s (+ end card) into the gallery. pcm = optional game sound. */
@@ -126,6 +145,7 @@ class VideoRecorder(private val context: Context) {
             var ok = false
             try {
                 frozen = true
+                addReaction(win)
                 addEndCard(win, stars, score)
                 endAndDrain()
                 val out = File(context.cacheDir, "dodge_clip.mp4")
@@ -180,7 +200,7 @@ class VideoRecorder(private val context: Context) {
     private fun work() {
         synchronized(lock) {
             pending = false
-            try { compose(inGame, inCam, inLabel, inProgress) } catch (e: Exception) { return }
+            try { compose(inGame, inCam, inLevel, inLabel, inProgress, inHearts, inScore) } catch (e: Exception) { return }
         }
         encodeComposite()
     }
@@ -222,7 +242,8 @@ class VideoRecorder(private val context: Context) {
                         buf.position(info.offset)
                         buf.get(data)
                         ring.addLast(Sample(data, info.presentationTimeUs, info.flags))
-                        while (!frozen && ring.size > MAX_FRAMES) ring.removeFirst()
+                        val cap = if (fullMode) FULL_MAX_FRAMES else MAX_FRAMES
+                        while (!frozen && ring.size > cap) ring.removeFirst()
                     }
                 }
                 e.releaseOutputBuffer(idx, false)
@@ -300,7 +321,10 @@ class VideoRecorder(private val context: Context) {
 
     // ---- frame composition (9:16 template look) -----------------------------
 
-    private fun compose(game: Bitmap?, cam: Bitmap?, label: String, progress: Float) {
+    private fun compose(
+        game: Bitmap?, cam: Bitmap?,
+        levelText: String, label: String, progress: Float, hearts: Int, score: Int
+    ) {
         val c = compCanvas
         fill.shader = null
         fill.color = 0xFF10162E.toInt()
@@ -308,30 +332,30 @@ class VideoRecorder(private val context: Context) {
 
         // subtle grid
         line.color = 0x14FFFFFF
-        line.strokeWidth = 1f
+        line.strokeWidth = 1.5f
         var gx = 0f
-        while (gx < W) { c.drawLine(gx, 0f, gx, H.toFloat(), line); gx += 45f }
+        while (gx < W) { c.drawLine(gx, 0f, gx, H.toFloat(), line); gx += 60f }
         var gy = 0f
-        while (gy < H) { c.drawLine(0f, gy, W.toFloat(), gy, line); gy += 45f }
+        while (gy < H) { c.drawLine(0f, gy, W.toFloat(), gy, line); gy += 60f }
 
         // title
         text.color = Color.WHITE
-        text.textSize = 22f
-        c.drawText("DODGE THE", W / 2f, 30f, text)
+        text.textSize = 30f
+        c.drawText("DODGE THE", W / 2f, 46f, text)
         text.color = 0xFFFFD34D.toInt()
-        text.textSize = 40f
-        c.drawText("WALLS", W / 2f, 68f, text)
+        text.textSize = 56f
+        c.drawText("WALLS", W / 2f, 100f, text)
 
-        // gameplay panel
-        val gp = rectF.apply { set(14f, 84f, W - 14f, 620f) }
-        fill.color = 0xFF18203C.toInt()
-        c.drawRoundRect(gp, 18f, 18f, fill)
+        // gameplay panel: clean game view, cropped to fill the whole panel
+        val gp = rectF.apply { set(18f, 116f, W - 18f, 836f) }
+        fill.color = 0xFF0B1024.toInt()
+        c.drawRoundRect(gp, 22f, 22f, fill)
         if (game != null) {
             c.save()
             path.reset()
-            path.addRoundRect(gp, 18f, 18f, Path.Direction.CW)
+            path.addRoundRect(gp, 22f, 22f, Path.Direction.CW)
             c.clipPath(path)
-            val sc = minOf(gp.width() / game.width, gp.height() / game.height)
+            val sc = maxOf(gp.width() / game.width, gp.height() / game.height)
             val dw = game.width * sc
             val dh = game.height * sc
             val dx = gp.centerX() - dw / 2f
@@ -341,17 +365,18 @@ class VideoRecorder(private val context: Context) {
             c.restore()
         }
         line.color = 0xFFFF4F7B.toInt()
-        line.strokeWidth = 4f
-        c.drawRoundRect(gp, 18f, 18f, line)
+        line.strokeWidth = 5f
+        c.drawRoundRect(gp, 22f, 22f, line)
+        drawTag(c, 34f, 130f, "GAME", 0xFFFF4F7B.toInt())
 
         // camera panel
-        val cp = rectF.apply { set(14f, 634f, W - 14f, 880f) }
+        val cp = rectF.apply { set(18f, 848f, W - 18f, 1066f) }
         fill.color = 0xFFDCE6F7.toInt()
-        c.drawRoundRect(cp, 18f, 18f, fill)
+        c.drawRoundRect(cp, 22f, 22f, fill)
         if (cam != null) {
             c.save()
             path.reset()
-            path.addRoundRect(cp, 18f, 18f, Path.Direction.CW)
+            path.addRoundRect(cp, 22f, 22f, Path.Direction.CW)
             c.clipPath(path)
             val sc = maxOf(cp.width() / cam.width, cp.height() / cam.height)
             val dw = cam.width * sc
@@ -363,52 +388,109 @@ class VideoRecorder(private val context: Context) {
             c.restore()
         }
         line.color = 0xFF3DD6F5.toInt()
-        line.strokeWidth = 4f
-        c.drawRoundRect(cp, 18f, 18f, line)
+        line.strokeWidth = 5f
+        c.drawRoundRect(cp, 22f, 22f, line)
+        drawTag(c, 34f, 862f, "REACTION", 0xFF3DD6F5.toInt())
 
-        // tags
-        drawTag(c, 30f, 96f, "GAME", 0xFFFF4F7B.toInt())
-        drawTag(c, 30f, 646f, "REACTION", 0xFF3DD6F5.toInt())
-
-        // bottom bar
+        // info strip under the camera: level / hearts / score / wall counter
         fill.color = 0xFF18203C.toInt()
-        rectF.set(14f, 894f, W - 14f, 946f)
-        c.drawRoundRect(rectF, 26f, 26f, fill)
+        rectF.set(18f, 1078f, W - 18f, 1206f)
+        c.drawRoundRect(rectF, 22f, 22f, fill)
+
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 26f
+        text.color = 0xFF3DD6F5.toInt()
+        c.drawText(levelText, 42f, 1120f, text)
+
+        if (hearts >= 0) {
+            for (i in 0 until 10) {
+                val hx = 300f + i * 26f
+                fill.color = if (i < hearts) 0xFFFF4D7D.toInt() else 0x33FFFFFF
+                c.drawCircle(hx, 1110f, 9f, fill)
+            }
+        }
+
+        text.textAlign = Paint.Align.RIGHT
+        text.textSize = 26f
+        text.color = 0xFFFFD34D.toInt()
+        c.drawText("SCORE $score", W - 42f, 1120f, text)
+
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 24f
+        text.color = Color.WHITE
+        c.drawText(label, 42f, 1174f, text)
+
+        val barL = 300f
+        val barR = W - 150f
+        fill.color = 0xFF2A3358.toInt()
+        rectF.set(barL, 1156f, barR, 1172f)
+        c.drawRoundRect(rectF, 8f, 8f, fill)
+        fill.color = 0xFFFFD34D.toInt()
+        rectF.set(barL, 1156f, barL + (barR - barL) * progress.coerceIn(0f, 1f), 1172f)
+        c.drawRoundRect(rectF, 8f, 8f, fill)
+
+        text.textAlign = Paint.Align.RIGHT
+        text.textSize = 22f
+        text.color = 0xFFC9D4F0.toInt()
+        c.drawText("by TW", W - 42f, 1174f, text)
+
+        // bottom: app icon + name
+        val ic = appIcon
+        if (ic != null) {
+            c.drawBitmap(ic, null, RectF(18f, 1218f, 70f, 1270f), null)
+        }
         text.textAlign = Paint.Align.LEFT
         text.textSize = 20f
-        text.color = Color.WHITE
-        c.drawText(label, 32f, 928f, text)
-        // progress
-        val barL = 250f
-        val barR = 420f
-        fill.color = 0xFF2A3358.toInt()
-        rectF.set(barL, 916f, barR, 928f)
-        c.drawRoundRect(rectF, 6f, 6f, fill)
-        fill.color = 0xFFFFD34D.toInt()
-        rectF.set(barL, 916f, barL + (barR - barL) * progress.coerceIn(0f, 1f), 928f)
-        c.drawRoundRect(rectF, 6f, 6f, fill)
-        text.textAlign = Paint.Align.RIGHT
-        text.textSize = 18f
-        text.color = 0xFFC9D4F0.toInt()
-        c.drawText("by TW", W - 30f, 928f, text)
+        text.color = 0xFF9AA6D0.toInt()
+        c.drawText("DODGE THE WALLS", 86f, 1252f, text)
         text.textAlign = Paint.Align.CENTER
+    }
+
+    private val appIcon: Bitmap? by lazy {
+        try {
+            val d = context.packageManager.getApplicationIcon(context.packageName)
+            val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(bmp)
+            d.setBounds(0, 0, 96, 96)
+            d.draw(cv)
+            bmp
+        } catch (e: Exception) { null }
     }
 
     private fun drawTag(c: Canvas, x: Float, y: Float, label: String, col: Int) {
         text.textAlign = Paint.Align.LEFT
-        text.textSize = 15f
+        text.textSize = 20f
         val tw = text.measureText(label)
         fill.color = 0xCC0B1024.toInt()
-        rectF.set(x, y, x + tw + 42f, y + 26f)
-        c.drawRoundRect(rectF, 13f, 13f, fill)
+        rectF.set(x, y, x + tw + 56f, y + 34f)
+        c.drawRoundRect(rectF, 17f, 17f, fill)
         fill.color = col
-        c.drawCircle(x + 14f, y + 13f, 5f, fill)
+        c.drawCircle(x + 18f, y + 17f, 6.5f, fill)
         text.color = Color.WHITE
-        c.drawText(label, x + 26f, y + 19f, text)
+        c.drawText(label, x + 34f, y + 25f, text)
         text.textAlign = Paint.Align.CENTER
     }
 
     // ---- end card -----------------------------------------------------------
+
+    // short clip of the player's reaction right after the crash (before the end card)
+    private fun addReaction(win: Boolean) {
+        if (win) return
+        val lg = lastGame ?: return
+        val frames = 24      // 1.6 s
+        for (i in 0 until frames) {
+            val t = i.toFloat() / frames
+            val c = compCanvas
+            c.drawBitmap(lg, 0f, 0f, null)
+            fill.color = Color.argb((110 * (1f - t)).toInt(), 255, 60, 90)
+            c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fill)
+            text.textAlign = Paint.Align.CENTER
+            text.textSize = 120f
+            text.color = 0xFFFF4F7B.toInt()
+            c.drawText("BONK!", W / 2f, H * 0.5f + (1f - t) * 40f, text)
+            encodeComposite()
+        }
+    }
 
     private fun addEndCard(win: Boolean, stars: Int, score: Int) {
         val frames = 3 * FPS
