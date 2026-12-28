@@ -364,10 +364,12 @@ class GameView(context: Context) : View(context) {
     private var powerTimeLeft = 0.0
     private var powerWallsLeft = 0
     private var powerNextAt = 30
-    private var powerMeter = 0f            // 0..1 - 100 clean walls = full
+    private var powerMeter = 0f            // 0..1 - 100 clean walls = full (shield: 50)
+    private fun meterStep(): Float = if (powerChoice == PWR_SHIELD) 1f / 50f else 1f / 100f
     private var powerChoice = PWR_AUTO     // home -> POWERS screen
     private var lastTapAt = 0.0
     private var slowAfterUntil = 0.0
+    private var shieldLeft = 0
     private var powerSpeedMul = 1f
 
     // ---- view size / projection --------------------------------------------
@@ -578,7 +580,7 @@ class GameView(context: Context) : View(context) {
         powerWallsLeft = 0
         powerTimeLeft = 0.0
         when (kind) {
-            PWR_SHIELD -> powerTimeLeft = 30.0
+            PWR_SHIELD -> { powerTimeLeft = 30.0; shieldLeft = 2 }
             PWR_SCORE2 -> powerTimeLeft = 15.0
             PWR_SLOW -> powerTimeLeft = 15.0
             PWR_AUTO -> powerTimeLeft = 35.0      // sound jitna lamba hai utna hi
@@ -595,7 +597,7 @@ class GameView(context: Context) : View(context) {
         power = -1
         powerTimeLeft = 0.0
         powerWallsLeft = 0
-        slowAfterUntil = now + 1200.0        // khatam hote hi thoda slow
+        slowAfterUntil = now + 15000.0       // khatam hote hi 15 s tak dheere-dheere normal
         sfx.stopPower()
         // agla power-up kam se kam 85 walls baad, zyada se zyada 300 ke andar
         powerNextAt = dodged + 85 + Random.nextInt(0, 140)
@@ -779,7 +781,6 @@ class GameView(context: Context) : View(context) {
     private fun judge(w: Wall) {
         var ok = passes(w)
         recordEvent(w, ok)
-        if (!ok && power == PWR_RUSH) ok = true                           // rush = koi hit nahi
 
         if (ok) {
             dodged++
@@ -790,7 +791,7 @@ class GameView(context: Context) : View(context) {
                 if (streak > bestStreak) bestStreak = streak
             }
             passPulse = 1f
-            if (endless && power < 0 && powerMeter < 1f) powerMeter = min(1f, powerMeter + 0.01f)
+            if (endless && power < 0 && powerMeter < 1f) powerMeter = min(1f, powerMeter + meterStep())
             sfxPass()
             // power-up icon isi gap me tha to turant activate
             if (w.power >= 0) {
@@ -846,9 +847,14 @@ class GameView(context: Context) : View(context) {
             }
             // shield: ek hit maaf
             if (power == PWR_SHIELD) {
-                endPower()
                 hitFlash = 0.5f
-                msgText = "SHIELD SAVED YOU"
+                shieldLeft--
+                if (shieldLeft <= 0) {
+                    endPower()
+                    msgText = "SHIELD GONE"
+                } else {
+                    msgText = "SHIELD SAVED YOU"
+                }
                 msgUntil = now + 700.0
                 return
             }
@@ -1134,8 +1140,12 @@ class GameView(context: Context) : View(context) {
             }
             val targetMul = when {
                 power == PWR_SLOW -> 0.55f
-                power == PWR_RUSH -> 1.35f
-                now < slowAfterUntil -> 0.8f
+                power == PWR_RUSH -> 3.2f
+                now < slowAfterUntil -> {
+                    // power khatam hone ke baad dheere-dheere normal speed (15 s tak)
+                    val left = ((slowAfterUntil - now) / 15000.0).toFloat().coerceIn(0f, 1f)
+                    0.80f + 0.20f * (1f - left)
+                }
                 else -> 1f
             }
             powerSpeedMul += (targetMul - powerSpeedMul) * min(1f, dt * 2.5f)
@@ -1188,11 +1198,19 @@ class GameView(context: Context) : View(context) {
         for (w in walls) if (!w.resolved) { nearest = w; break }
         nearestWall = nearest
         // auto dodge: camera se zyada priority - sahi gap ke hisaab se lean / jump khud karta hai
-        if (endless && power == PWR_AUTO && nearest != null) {
+        if (endless && (power == PWR_AUTO || power == PWR_RUSH) && nearest != null) {
             val g = if (nearest.gap == GAP_DUAL) nearest.altGap else nearest.gap
             when (g) {
-                GAP_LEFT -> lean = if (isReverse(nearest.index)) 1 else -1
-                GAP_RIGHT -> lean = if (isReverse(nearest.index)) -1 else 1
+                GAP_LEFT -> {
+                    val sg = if (isReverse(nearest.index)) 1 else -1
+                    lean = sg
+                    sideways = sg * leanTh() * 2f
+                }
+                GAP_RIGHT -> {
+                    val sg = if (isReverse(nearest.index)) -1 else 1
+                    lean = sg
+                    sideways = sg * leanTh() * 2f
+                }
                 GAP_CENTER -> { lean = 0; sideways = 0f }
                 GAP_JUMP -> { up = true; upAt = now }
             }
@@ -2539,11 +2557,11 @@ class GameView(context: Context) : View(context) {
     }
 
     private val POWER_DESCS = arrayOf(
-        "blocks one hit",
+        "blocks 2 hits (50 walls)",
         "double score for 15s",
         "slow motion for 15s",
         "auto plays the right gap",
-        "fast + triple score, no hits"
+        "3x speed, auto-play, triple score"
     )
 
     private fun drawPowers(c: Canvas) {
