@@ -1980,15 +1980,15 @@ class GameView(context: Context) : View(context) {
             if (endless) {
                 for (i in 0 until 10) {
                     val hx = cw - 16f * dp - i * 13f * dp
-                    drawHeart(c, hx, 22f * dp, 5.5f * dp, if (i < hearts) 0xFFFF4D7D.toInt() else 0x33FFFFFF)
+                    drawHeart(c, hx, 46f * dp, 5.5f * dp, if (i < hearts) 0xFFFF4D7D.toInt() else 0x33FFFFFF)
                 }
-                label(c, "SCORE $score", cw - 16f * dp, 50f * dp, 12f, 0xFFFFD23F.toInt(), Paint.Align.RIGHT)
+                label(c, "SCORE $score", cw - 16f * dp, 72f * dp, 12f, 0xFFFFD23F.toInt(), Paint.Align.RIGHT)
             } else {
                 val hx = cw - 16f * dp - 12f * dp
                 drawHeart(c, hx, 22f * dp, 7f * dp, 0xFFFF4D7D.toInt())
                 if (maxHits > 0) label(c, "$hits/$maxHits", hx - 14f * dp, 26f * dp, 11f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
                 else label(c, "$hits", hx - 14f * dp, 26f * dp, 11f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
-                label(c, "${min(dodged + hits + 1, totalWalls)} / $totalWalls", cw - 16f * dp, 50f * dp, 12f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
+                label(c, "${min(dodged + hits + 1, totalWalls)} / $totalWalls", cw - 16f * dp, 54f * dp, 12f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
             }
 
             // progress bar
@@ -2270,8 +2270,10 @@ class GameView(context: Context) : View(context) {
         // music: menu screens -> calm loop, gameplay -> game loop
         if (p == PHASE_HOME || p == PHASE_MODE || p == PHASE_LEVELS || p == PHASE_HOWTO || p == PHASE_SETTINGS || p == PHASE_SOON) {
             sfx.startMusic(0)
-        } else if (p == PHASE_CALIB || p == PHASE_COUNT || p == PHASE_PLAY || p == PHASE_OVER) {
+        } else if (p == PHASE_CALIB || p == PHASE_COUNT || p == PHASE_PLAY) {
             sfx.startMusic(1)
+        } else if (p == PHASE_OVER) {
+            sfx.startMusic(0)
         }
     }
 
