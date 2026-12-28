@@ -94,9 +94,9 @@ class MainActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        val pw = (84 * density).toInt()
-        val lp = FrameLayout.LayoutParams(pw, (pw * 0.75f).toInt(), Gravity.BOTTOM or Gravity.END)
-        lp.setMargins(0, 0, (10 * density).toInt(), (44 * density).toInt())
+        val pw = (64 * density).toInt()
+        val lp = FrameLayout.LayoutParams(pw, (pw * 16f / 9f).toInt(), Gravity.BOTTOM or Gravity.END)   // 9:16 player cam
+        lp.setMargins(0, 0, (8 * density).toInt(), (44 * density).toInt())
         root.addView(previewView, lp)
 
         setContentView(root)
