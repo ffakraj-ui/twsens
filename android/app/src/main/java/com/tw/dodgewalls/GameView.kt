@@ -55,7 +55,7 @@ class GameView(context: Context) : View(context) {
     private val JUMP_MS = 1500.0       // max jump hold
     private val CALIB_MS = 1800.0
     private val COUNTDOWN_S = 3
-    private val GAP_MOVE_Z = 5.6f
+    private val GAP_MOVE_Z = 6.4f
     private val GAP_MOVE_MS = 1200.0
     private val GAP_SLIDE_MS = 420.0
     private val GAP_BURST_MS = 750.0
@@ -83,6 +83,7 @@ class GameView(context: Context) : View(context) {
     private val PHASE_SOON = 10
     private val PHASE_SPLASH = 11
     private val PHASE_VIDEO = 12
+    private val PHASE_POWERS = 13
 
     // ---- levels: walls, gap-move walls, super-fast walls, reverse walls, allowed hits
     private class LevelSpec(val walls: Int, val moves: Int, val fast: Int, val reverse: Int, val maxHits: Int)
@@ -363,6 +364,10 @@ class GameView(context: Context) : View(context) {
     private var powerTimeLeft = 0.0
     private var powerWallsLeft = 0
     private var powerNextAt = 30
+    private var powerMeter = 0f            // 0..1 - 100 clean walls = full
+    private var powerChoice = PWR_AUTO     // home -> POWERS screen
+    private var lastTapAt = 0.0
+    private var slowAfterUntil = 0.0
     private var powerSpeedMul = 1f
 
     // ---- view size / projection --------------------------------------------
@@ -414,6 +419,7 @@ class GameView(context: Context) : View(context) {
         dataOn = prefs.getBoolean("data", true)
         recOn = prefs.getBoolean("record", false)
         micOn = prefs.getBoolean("mic", false)
+        powerChoice = prefs.getInt("powerchoice", PWR_AUTO)
         recFullEndless = prefs.getBoolean("fullendless", false)
         recWindow = prefs.getInt("window", 30)
         recorder = VideoRecorder(context)
@@ -472,8 +478,8 @@ class GameView(context: Context) : View(context) {
         while (endlessPlan.size < 4000) {
             val r = Random.nextInt(100)
             var kind = when {
-                r < 38 -> KIND_FAST
-                r < 68 -> KIND_MOVE
+                r < 45 -> KIND_FAST
+                r < 70 -> KIND_MOVE
                 else -> KIND_REVERSE
             }
             // ek invert ke baad kam se kam 150 walls, tabhi agla invert
@@ -485,7 +491,7 @@ class GameView(context: Context) : View(context) {
             }
             repeat(len) { endlessPlan.add(kind) }
             if (kind == KIND_REVERSE) lastInvertEnd = endlessPlan.size
-            val normalAfter = if (kind == KIND_REVERSE) 6 + Random.nextInt(3) else 5 + Random.nextInt(2)
+            val normalAfter = if (kind == KIND_REVERSE) 5 + Random.nextInt(2) else 3 + Random.nextInt(2)
             repeat(normalAfter) { endlessPlan.add(KIND_NORMAL) }
         }
     }
@@ -511,9 +517,9 @@ class GameView(context: Context) : View(context) {
 
     private fun speedNow(): Float {
         if (endless) {
-            val steps = dodged / 20
-            val mult = min(1.8f, 1f + 0.03f * steps)
-            return SPEED_BASE * 1.15f * mult
+            // 1000 walls tak dheere-dheere +15% (challenge walls ki apni speed alag hai)
+            val ramp = min(1f, dodged / 1000f)
+            return SPEED_BASE * 1.05f * (1f + 0.15f * ramp)
         }
         val step = max(1f, totalWalls * 0.05f)
         val steps = (dodged / step).toInt()
@@ -564,11 +570,6 @@ class GameView(context: Context) : View(context) {
             w.altGap = picked
             w.gap = GAP_DUAL
         }
-        // power-up icon: ek time par sirf ek, aur pichhle ke baad 85-300 walls
-        if (endless && power < 0 && index >= powerNextAt && walls.none { it.power >= 0 }) {
-            w.power = Random.nextInt(5)
-            powerNextAt = index + 400
-        }
         walls.add(w)
     }
 
@@ -585,6 +586,7 @@ class GameView(context: Context) : View(context) {
         }
         msgText = PWR_NAMES[kind] + "!"
         msgUntil = now + 700.0
+        shake = max(shake, 0.55f)
         sfx.playPower(kind)
         spawnBurst(cx, chh * 0.52f, PWR_COLORS[kind], 18)
     }
@@ -593,6 +595,7 @@ class GameView(context: Context) : View(context) {
         power = -1
         powerTimeLeft = 0.0
         powerWallsLeft = 0
+        slowAfterUntil = now + 1200.0        // khatam hote hi thoda slow
         sfx.stopPower()
         // agla power-up kam se kam 85 walls baad, zyada se zyada 300 ke andar
         powerNextAt = dodged + 85 + Random.nextInt(0, 140)
@@ -611,6 +614,9 @@ class GameView(context: Context) : View(context) {
         powerTimeLeft = 0.0
         powerWallsLeft = 0
         powerSpeedMul = 1f
+        powerMeter = 0f
+        slowAfterUntil = 0.0
+        lastTapAt = 0.0
         powerNextAt = 18 + Random.nextInt(0, 20)
         sharePhoto = null
         resetGame()
@@ -773,7 +779,6 @@ class GameView(context: Context) : View(context) {
     private fun judge(w: Wall) {
         var ok = passes(w)
         recordEvent(w, ok)
-        if (!ok && power == PWR_AUTO) ok = true                            // auto dodge
         if (!ok && power == PWR_RUSH) ok = true                           // rush = koi hit nahi
 
         if (ok) {
@@ -785,6 +790,7 @@ class GameView(context: Context) : View(context) {
                 if (streak > bestStreak) bestStreak = streak
             }
             passPulse = 1f
+            if (endless && power < 0 && powerMeter < 1f) powerMeter = min(1f, powerMeter + 0.01f)
             sfxPass()
             // power-up icon isi gap me tha to turant activate
             if (w.power >= 0) {
@@ -849,6 +855,7 @@ class GameView(context: Context) : View(context) {
             hits++
             streak = 0
             if (endless) {
+                powerMeter = 0f
                 hearts--
                 if (hearts <= 0) { finishEndless(); return }
             }
@@ -1125,9 +1132,10 @@ class GameView(context: Context) : View(context) {
                 powerTimeLeft -= dt
                 if (powerTimeLeft <= 0.0) endPower()
             }
-            val targetMul = when (power) {
-                PWR_SLOW -> 0.55f
-                PWR_RUSH -> 1.35f
+            val targetMul = when {
+                power == PWR_SLOW -> 0.55f
+                power == PWR_RUSH -> 1.35f
+                now < slowAfterUntil -> 0.8f
                 else -> 1f
             }
             powerSpeedMul += (targetMul - powerSpeedMul) * min(1f, dt * 2.5f)
@@ -1179,6 +1187,16 @@ class GameView(context: Context) : View(context) {
         var nearest: Wall? = null
         for (w in walls) if (!w.resolved) { nearest = w; break }
         nearestWall = nearest
+        // auto dodge: camera se zyada priority - sahi gap ke hisaab se lean / jump khud karta hai
+        if (endless && power == PWR_AUTO && nearest != null) {
+            val g = if (nearest.gap == GAP_DUAL) nearest.altGap else nearest.gap
+            when (g) {
+                GAP_LEFT -> lean = if (isReverse(nearest.index)) 1 else -1
+                GAP_RIGHT -> lean = if (isReverse(nearest.index)) -1 else 1
+                GAP_CENTER -> { lean = 0; sideways = 0f }
+                GAP_JUMP -> { up = true; upAt = now }
+            }
+        }
         if (nearest != null && nearest !== trackedWall) {
             trackedWall = nearest
             hintAt = now
@@ -1439,6 +1457,7 @@ class GameView(context: Context) : View(context) {
         if (phase == PHASE_HOWTO) { drawWithSlide(c) { drawHowTo(c) }; drawFade(c); return }
         if (phase == PHASE_SETTINGS) { drawWithSlide(c) { drawSettings(c) }; drawFade(c); return }
         if (phase == PHASE_VIDEO) { drawWithSlide(c) { drawVideoSettings(c) }; drawFade(c); return }
+        if (phase == PHASE_POWERS) { drawWithSlide(c) { drawPowers(c) }; drawFade(c); return }
         if (phase == PHASE_MODE) { drawWithSlide(c) { drawMode(c) }; drawFade(c); return }
         if (phase == PHASE_LEVELS) { drawWithSlide(c) { drawLevels(c) }; drawFade(c); return }
         if (phase == PHASE_SOON) { drawWithSlide(c) { drawSoon(c) }; drawFade(c); return }
@@ -2067,6 +2086,11 @@ class GameView(context: Context) : View(context) {
             c.drawRoundRect(rect, 12f * dp, 12f * dp, fill)
             label(c, if (endless) "ENDLESS" else "LEVEL ${levelIndex + 1}", cx, 26f * dp, 12f, 0xFF5EEAD4.toInt())
 
+            // endless: kitne walls pass hue
+            if (endless) {
+                label(c, "WALL " + (dodged + hits + 1), 16f * dp, 78f * dp, 12f, 0xFFE6FFF4.toInt(), Paint.Align.LEFT)
+            }
+
             // right: hearts (endless) or hit counter (levels)
             if (endless) {
                 for (i in 0 until 10) {
@@ -2223,6 +2247,40 @@ class GameView(context: Context) : View(context) {
             }
         }
 
+        // endless: chhota liquid power meter (100 clean walls = full -> double tap)
+        if (!cleanCapture && endless && phase == PHASE_PLAY && power < 0) {
+            val mx = 16f * dp
+            val mw = 22f * dp
+            val mh = 96f * dp
+            val my = chh * 0.30f
+            fill.color = 0x33FFFFFF
+            rect.set(mx, my, mx + mw, my + mh)
+            c.drawRoundRect(rect, mw / 2f, mw / 2f, fill)
+            val lvl = my + mh * (1f - powerMeter.coerceIn(0f, 1f))
+            if (powerMeter > 0.01f) {
+                c.save()
+                path.reset()
+                path.addRoundRect(rect, mw / 2f, mw / 2f, Path.Direction.CW)
+                c.clipPath(path)
+                fill.color = if (powerMeter >= 1f) 0xFFFFD23F.toInt() else 0xFF3DD6F5.toInt()
+                val wave = sin(now / 180.0).toFloat() * 2.5f * dp
+                path.reset()
+                path.moveTo(mx, lvl + wave)
+                path.quadTo(mx + mw / 2f, lvl - wave, mx + mw, lvl + wave)
+                path.lineTo(mx + mw, my + mh)
+                path.lineTo(mx, my + mh)
+                path.close()
+                c.drawPath(path, fill)
+                c.restore()
+            }
+            label(c, "POWER", mx + mw / 2f, my + mh + 14f * dp, 9f, 0xFF9DC3B3.toInt())
+            if (powerMeter >= 1f) {
+                val blink = ((now / 400).toInt() % 2 == 0)
+                label(c, "DOUBLE TAP", mx + mw + 8f * dp, my + mh - 4f * dp, 12f,
+                    if (blink) 0xFFFFD23F.toInt() else 0x99FFD23F.toInt(), Paint.Align.LEFT)
+            }
+        }
+
         // REC dot while recording (bottom-left, next to the face indicator)
         if (recOn && phase == PHASE_PLAY && !cleanCapture) {
             val blink = ((now / 500).toInt() % 2 == 0)
@@ -2234,7 +2292,7 @@ class GameView(context: Context) : View(context) {
         // streak chip (left, below the pause button)
         if (!cleanCapture && streak >= 3 && phase == PHASE_PLAY) {
             if (streak != cStreakVal) { cStreakVal = streak; cStreakTxt = "STREAK $streak" }
-            label(c, cStreakTxt, 16f * dp, 78f * dp, 13f, 0xFFFFD23F.toInt(), Paint.Align.LEFT)
+            label(c, cStreakTxt, 16f * dp, if (endless) 100f * dp else 78f * dp, 13f, 0xFFFFD23F.toInt(), Paint.Align.LEFT)
         }
 
         // reverse tag
@@ -2311,6 +2369,8 @@ class GameView(context: Context) : View(context) {
     private val micBtn = RectF()
     private val videoBtn = RectF()
     private val fullBtn = RectF()
+    private val powersBtn = RectF()
+    private val powerCardBtn = arrayOf(RectF(), RectF(), RectF(), RectF(), RectF())
     private val win30Btn = RectF()
     private val win60Btn = RectF()
     private val saveVideoBtn = RectF()
@@ -2449,29 +2509,89 @@ class GameView(context: Context) : View(context) {
         txt.color = 0xFF0E1630.toInt()
         c.drawText("PLAY", cx + 18f * dp, playBtn.centerY() + 9f * sp, txt)
 
-        // two buttons: LEVELS | HOW TO
-        val gap = 12f * dp
-        val smallW = 120f * dp
-        val smallH = 50f * dp
+        // three buttons: LEVELS | POWERS | HOW TO
+        val gap = 8f * dp
+        val smallW = (cw - 32f * dp - gap * 2f) / 3f
+        val smallH = 54f * dp
         val rowTop = chh * 0.68f + 52f * dp
-        levelsHomeBtn.set(cx - smallW - gap / 2f, rowTop, cx - gap / 2f, rowTop + smallH)
-        howBtn.set(cx + gap / 2f, rowTop, cx + smallW + gap / 2f, rowTop + smallH)
+        levelsHomeBtn.set(16f * dp, rowTop, 16f * dp + smallW, rowTop + smallH)
+        powersBtn.set(16f * dp + smallW + gap, rowTop, 16f * dp + smallW * 2f + gap, rowTop + smallH)
+        howBtn.set(16f * dp + smallW * 2f + gap * 2f, rowTop, 16f * dp + smallW * 3f + gap * 2f, rowTop + smallH)
 
         fill.color = 0xFF1B2850.toInt()
         c.drawRoundRect(levelsHomeBtn, 14f * dp, 14f * dp, fill)
+        c.drawRoundRect(powersBtn, 14f * dp, 14f * dp, fill)
         c.drawRoundRect(howBtn, 14f * dp, 14f * dp, fill)
-        drawIcon(c, "icons/levels.gif", levelsHomeBtn.centerX() - 34f * dp, levelsHomeBtn.centerY(), 34f * dp)
-        drawIcon(c, "icons/help.gif", howBtn.centerX() - 34f * dp, howBtn.centerY(), 34f * dp)
-        txt.textSize = 14f * sp
+        drawIcon(c, "icons/levels.gif", levelsHomeBtn.centerX(), levelsHomeBtn.centerY() - 8f * dp, 30f * dp)
+        drawIcon(c, powerIconName(powerChoice), powersBtn.centerX(), powersBtn.centerY() - 8f * dp, 30f * dp)
+        drawIcon(c, "icons/help.gif", howBtn.centerX(), howBtn.centerY() - 8f * dp, 30f * dp)
+        txt.textSize = 11f * sp
         txt.color = Color.WHITE
-        c.drawText("LEVELS", levelsHomeBtn.centerX() + 14f * dp, levelsHomeBtn.centerY() + 5f * sp, txt)
-        c.drawText("HOW TO", howBtn.centerX() + 14f * dp, howBtn.centerY() + 5f * sp, txt)
+        c.drawText("LEVELS", levelsHomeBtn.centerX(), levelsHomeBtn.centerY() + 20f * dp, txt)
+        c.drawText("POWERS", powersBtn.centerX(), powersBtn.centerY() + 20f * dp, txt)
+        c.drawText("HOW TO", howBtn.centerX(), howBtn.centerY() + 20f * dp, txt)
 
         // footer
         txt.textSize = 11f * sp
         txt.color = 0xFF7A86A8.toInt()
         c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.90f, txt)
         c.drawText("Camera stays on your phone", cx, chh * 0.94f, txt)
+    }
+
+    private val POWER_DESCS = arrayOf(
+        "blocks one hit",
+        "double score for 15s",
+        "slow motion for 15s",
+        "auto plays the right gap",
+        "fast + triple score, no hits"
+    )
+
+    private fun drawPowers(c: Canvas) {
+        screenBg(c)
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 28f * sp
+        txt.color = Color.WHITE
+        c.drawText("POWERS", cx, chh * 0.10f, txt)
+        txt.textSize = 13f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("pick the power you get in ENDLESS", cx, chh * 0.10f + 26f * dp, txt)
+
+        val rowW = 290f * dp
+        val left = cx - rowW / 2f
+        var y = chh * 0.19f
+        val rowH = 62f * dp
+        val gap = 10f * dp
+        for (i in 0..4) {
+            val r = RectF(left, y, left + rowW, y + rowH)
+            powerCardBtn[i].set(r)
+            val sel = powerChoice == i
+            fill.color = if (sel) 0x225EEAD4 else 0x14FFFFFF
+            c.drawRoundRect(r, 16f * dp, 16f * dp, fill)
+            stroke.color = if (sel) 0xFF5EEAD4.toInt() else 0x33FFFFFF
+            stroke.strokeWidth = if (sel) 2f * dp else 1.2f * dp
+            c.drawRoundRect(r, 16f * dp, 16f * dp, stroke)
+            drawIcon(c, powerIconName(i), r.left + 36f * dp, r.centerY(), 44f * dp)
+            txt.textAlign = Paint.Align.LEFT
+            txt.textSize = 16f * sp
+            txt.color = if (sel) 0xFF5EEAD4.toInt() else Color.WHITE
+            c.drawText(PWR_NAMES[i], r.left + 68f * dp, r.centerY() - 2f * dp, txt)
+            txt.textSize = 11f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText(POWER_DESCS[i], r.left + 68f * dp, r.centerY() + 16f * dp, txt)
+            if (sel) {
+                txt.textAlign = Paint.Align.RIGHT
+                txt.textSize = 12f * sp
+                txt.color = 0xFF5EEAD4.toInt()
+                c.drawText("SELECTED", r.right - 14f * dp, r.centerY() + 5f * sp, txt)
+            }
+            y += rowH + gap
+        }
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 12f * sp
+        txt.color = 0xFF7FA596.toInt()
+        c.drawText("in ENDLESS: 100 clean walls -> meter full -> double tap", cx, y + 14f * dp, txt)
+
+        drawTopBack(c, backBtn)
     }
 
     private fun drawVideoSettings(c: Canvas) {
@@ -3457,6 +3577,7 @@ class GameView(context: Context) : View(context) {
                     if (playBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_MODE); return true }
                     if (levelsHomeBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_LEVELS); return true }
                     if (howBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOWTO); return true }
+                    if (powersBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_POWERS); return true }
                     if (settingsBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_SETTINGS); return true }
                 }
                 PHASE_SETTINGS -> {
@@ -3483,6 +3604,17 @@ class GameView(context: Context) : View(context) {
                     if (calibBackBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_HOWTO -> {
+                    if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
+                }
+                PHASE_POWERS -> {
+                    for (i in 0..4) {
+                        if (powerCardBtn[i].contains(x, y)) {
+                            powerChoice = i
+                            prefs.edit().putInt("powerchoice", i).apply()
+                            sfx.tick()
+                            return true
+                        }
+                    }
                     if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_VIDEO -> {
@@ -3566,6 +3698,13 @@ class GameView(context: Context) : View(context) {
                 }
                 PHASE_PLAY -> {
                     if (pauseBtn.contains(x, y)) { sfx.tick(); sfx.pauseMusic(); setPhase(PHASE_PAUSE); return true }
+                    if (endless && power < 0 && powerMeter >= 1f) {
+                        if (now - lastTapAt < 320.0) {
+                            lastTapAt = 0.0
+                            powerMeter = 0f
+                            activatePower(powerChoice)
+                        } else lastTapAt = now
+                    }
                 }
                 PHASE_PAUSE -> {
                     if (resumeBtn.contains(x, y)) {
@@ -3642,6 +3781,7 @@ class GameView(context: Context) : View(context) {
             PHASE_HOME, PHASE_SPLASH -> return false
             PHASE_HOWTO, PHASE_SETTINGS, PHASE_SOON, PHASE_MODE -> { setPhase(PHASE_HOME); return true }
             PHASE_VIDEO -> { setPhase(PHASE_SETTINGS); return true }
+            PHASE_POWERS -> { setPhase(PHASE_HOME); return true }
             PHASE_LEVELS -> { setPhase(PHASE_MODE); return true }
             PHASE_CALIB -> { setPhase(PHASE_HOME); return true }
             PHASE_PLAY -> { sfx.pauseMusic(); setPhase(PHASE_PAUSE); return true }
