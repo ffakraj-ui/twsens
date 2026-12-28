@@ -65,7 +65,7 @@ class VideoRecorder(private val context: Context) {
     private var inProgress = 0f
     private var inHearts = 0
     private var inScore = 0
-    private var pending = false
+    @Volatile private var pending = false
 
     private val composite: Bitmap by lazy { Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888) }
     private val compCanvas: Canvas by lazy { Canvas(composite) }
@@ -105,12 +105,7 @@ class VideoRecorder(private val context: Context) {
         synchronized(lock) {
             if (pending) return                    // worker still busy: drop this frame
             try {
-                var g = inGame
-                if (g == null || g.width != game.width || g.height != game.height) {
-                    g = Bitmap.createBitmap(game.width, game.height, Bitmap.Config.ARGB_8888)
-                    inGame = g
-                }
-                Canvas(g).drawBitmap(game, 0f, 0f, null)
+                inGame = game          // no copy: GameView renders again only when !isBusy()
                 if (cam != null) {
                     var cb = inCam
                     if (cb == null || cb.width != cam.width || cb.height != cam.height) {
@@ -129,6 +124,9 @@ class VideoRecorder(private val context: Context) {
             } catch (e: Exception) { }
         }
     }
+
+    /** true while the worker is still composing/encoding the previous frame */
+    fun isBusy(): Boolean = pending
 
     /** run is over: stop trimming so the end card can be appended */
     fun freeze() {

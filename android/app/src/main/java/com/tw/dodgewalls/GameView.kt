@@ -309,6 +309,32 @@ class GameView(context: Context) : View(context) {
     private var videoState = 0             // 0 none, 1 saving, 2 saved, 3 failed
     private var recConfirm = false
     private var cleanCapture = false
+    private var cScoreTxt = ""
+    private var cScoreVal = Int.MIN_VALUE
+    private var cWallTxt = ""
+    private var cWallVal = -1
+    private var cStreakTxt = ""
+    private var cStreakVal = -1
+    // latest face sample, written by the camera thread and read in onDraw
+    @Volatile private var facePending = false
+    @Volatile private var faceNone = false
+    @Volatile private var faceXv = 0.5f
+    @Volatile private var faceYv = 0.5f
+    @Volatile private var faceWv = 0.2f
+    @Volatile private var faceNosev = 0.5f
+    @Volatile private var faceHv = 0.2f
+
+    fun setFaceData(x: Float, y: Float, w: Float, noseY: Float, faceH: Float) {
+        faceXv = x; faceYv = y; faceWv = w; faceNosev = noseY; faceHv = faceH
+        faceNone = false
+        facePending = true
+    }
+
+    fun setNoFaceNow() {
+        faceNone = true
+        facePending = true
+    }
+
     var camProvider: (() -> Bitmap?)? = null
     var micProvider: (() -> ShortArray?)? = null
     var onRequestMic: (() -> Unit)? = null
@@ -839,49 +865,73 @@ class GameView(context: Context) : View(context) {
 
     private fun writeRunLog(won: Boolean) {
         if (!dataOn) return
-        try {
-            val dir = java.io.File(context.filesDir, "data/runs")
-            if (!dir.exists()) dir.mkdirs()
-            val ts = System.currentTimeMillis()
-            val acc = if (dodged + hits > 0) (dodged * 100f / (dodged + hits)).toInt() else 100
-            val sb = StringBuilder()
-            sb.append("{\"v\":1")
-            sb.append(",\"ts\":").append(ts)
-            sb.append(",\"mode\":\"").append(if (endless) "endless" else "level").append("\"")
-            sb.append(",\"level\":").append(if (endless) 0 else levelIndex + 1)
-            sb.append(",\"won\":").append(if (won) "true" else "false")
-            sb.append(",\"walls\":").append(if (endless) dodged + hits else totalWalls)
-            sb.append(",\"dodged\":").append(dodged)
-            sb.append(",\"hits\":").append(hits)
-            sb.append(",\"hL\":").append(hitsLeft).append(",\"hR\":").append(hitsRight)
-            sb.append(",\"hC\":").append(hitsCenter).append(",\"hJ\":").append(hitsJump)
-            sb.append(",\"streak\":").append(bestStreak)
-            sb.append(",\"score\":").append(score)
-            sb.append(",\"timeMs\":").append((playTime * 1000).toInt())
-            sb.append(",\"acc\":").append(acc)
-            sb.append(",\"events\":[").append(runEvents.joinToString(",")).append("]}")
-            java.io.File(dir, "run_" + ts + ".json").writeText(sb.toString())
-            runEvents.clear()
-            // total data max 10 MB -> purane runs delete
-            val files = dir.listFiles()?.sortedBy { it.name } ?: return
-            var total = files.sumOf { it.length() }
-            val cap = 10L * 1024 * 1024
-            var i = 0
-            while (total > cap && i < files.size - 1) {
-                total -= files[i].length()
-                files[i].delete()
-                i++
-            }
-        } catch (e: Exception) { }
+        // snapshot (cheap) on the UI thread; the string build + file work go to a background thread
+        val events = runEvents.joinToString(",")
+        runEvents.clear()
+        val ts = System.currentTimeMillis()
+        val mode = if (endless) "endless" else "level"
+        val lvl = if (endless) 0 else levelIndex + 1
+        val wallsV = if (endless) dodged + hits else totalWalls
+        val d = dodged; val h = hits
+        val hl = hitsLeft; val hr = hitsRight; val hc = hitsCenter; val hj = hitsJump
+        val bs = bestStreak; val sc = score
+        val tms = (playTime * 1000).toInt()
+        val acc = if (d + h > 0) (d * 100f / (d + h)).toInt() else 100
+        Thread {
+            try {
+                val dir = java.io.File(context.filesDir, "data/runs")
+                if (!dir.exists()) dir.mkdirs()
+                val sb = StringBuilder()
+                sb.append("{\"v\":1")
+                sb.append(",\"ts\":").append(ts)
+                sb.append(",\"mode\":\"").append(mode).append("\"")
+                sb.append(",\"level\":").append(lvl)
+                sb.append(",\"won\":").append(if (won) "true" else "false")
+                sb.append(",\"walls\":").append(wallsV)
+                sb.append(",\"dodged\":").append(d)
+                sb.append(",\"hits\":").append(h)
+                sb.append(",\"hL\":").append(hl).append(",\"hR\":").append(hr)
+                sb.append(",\"hC\":").append(hc).append(",\"hJ\":").append(hj)
+                sb.append(",\"streak\":").append(bs)
+                sb.append(",\"score\":").append(sc)
+                sb.append(",\"timeMs\":").append(tms)
+                sb.append(",\"acc\":").append(acc)
+                sb.append(",\"events\":[").append(events).append("]}")
+                java.io.File(dir, "run_" + ts + ".json").writeText(sb.toString())
+                // total data max 10 MB -> purane runs delete
+                val files = dir.listFiles()?.sortedBy { it.name } ?: return@Thread
+                var total = files.sumOf { it.length() }
+                val cap = 10L * 1024 * 1024
+                var i = 0
+                while (total > cap && i < files.size - 1) {
+                    total -= files[i].length()
+                    files[i].delete()
+                    i++
+                }
+            } catch (e: Exception) { }
+        }.start()
     }
 
+    private var statsCache = "0 runs"
+    private var statsAt = 0.0
+    private var statsBusy = false
+
     private fun dataStats(): String {
-        return try {
-            val dir = java.io.File(context.filesDir, "data/runs")
-            val files = dir.listFiles() ?: return "0 runs"
-            val sz = files.sumOf { it.length() }
-            files.size.toString() + " runs  -  " + (sz / 1024) + " KB"
-        } catch (e: Exception) { "0 runs" }
+        if (now - statsAt > 3000.0 && !statsBusy) {
+            statsAt = now
+            statsBusy = true
+            Thread {
+                try {
+                    val dir = java.io.File(context.filesDir, "data/runs")
+                    val files = dir.listFiles()
+                    val txt = if (files == null) "0 runs"
+                    else files.size.toString() + " runs  -  " + (files.sumOf { it.length() } / 1024) + " KB"
+                    statsCache = txt
+                } catch (e: Exception) { }
+                statsBusy = false
+            }.start()
+        }
+        return statsCache
     }
 
     private fun endGame() {
@@ -1220,6 +1270,11 @@ class GameView(context: Context) : View(context) {
         lastT = t
         now = t
 
+        if (facePending) {
+            facePending = false
+            if (faceNone) onNoFace() else onFace(faceXv, faceYv, faceWv, faceNosev, faceHv)
+        }
+
         if (phase == PHASE_COUNT) {
             val left = ceil(COUNTDOWN_S - (t - countdownAt) / 1000.0).toInt()
             if (left <= 0) {
@@ -1281,6 +1336,7 @@ class GameView(context: Context) : View(context) {
     private fun captureVideoFrame() {
         if (!recOn || phase != PHASE_PLAY) return
         val rec = recorder ?: return
+        if (rec.isBusy()) return
         val t = System.nanoTime() / 1_000_000.0
         if (t - recFrameAt < 1000.0 / VideoRecorder.FPS - 4.0) return
         recFrameAt = t
@@ -1982,13 +2038,16 @@ class GameView(context: Context) : View(context) {
                     val hx = cw - 16f * dp - i * 13f * dp
                     drawHeart(c, hx, 46f * dp, 5.5f * dp, if (i < hearts) 0xFFFF4D7D.toInt() else 0x33FFFFFF)
                 }
-                label(c, "SCORE $score", cw - 16f * dp, 72f * dp, 12f, 0xFFFFD23F.toInt(), Paint.Align.RIGHT)
+                if (score != cScoreVal) { cScoreVal = score; cScoreTxt = "SCORE $score" }
+                label(c, cScoreTxt, cw - 16f * dp, 72f * dp, 12f, 0xFFFFD23F.toInt(), Paint.Align.RIGHT)
             } else {
                 val hx = cw - 16f * dp - 12f * dp
                 drawHeart(c, hx, 22f * dp, 7f * dp, 0xFFFF4D7D.toInt())
                 if (maxHits > 0) label(c, "$hits/$maxHits", hx - 14f * dp, 26f * dp, 11f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
                 else label(c, "$hits", hx - 14f * dp, 26f * dp, 11f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
-                label(c, "${min(dodged + hits + 1, totalWalls)} / $totalWalls", cw - 16f * dp, 54f * dp, 12f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
+                val wv = min(dodged + hits + 1, totalWalls) * 1000 + totalWalls
+                if (wv != cWallVal) { cWallVal = wv; cWallTxt = min(dodged + hits + 1, totalWalls).toString() + " / " + totalWalls }
+                label(c, cWallTxt, cw - 16f * dp, 54f * dp, 12f, 0xFFE6FFF4.toInt(), Paint.Align.RIGHT)
             }
 
             // progress bar
@@ -2139,7 +2198,8 @@ class GameView(context: Context) : View(context) {
 
         // streak chip (left, below the pause button)
         if (!cleanCapture && streak >= 3 && phase == PHASE_PLAY) {
-            label(c, "STREAK $streak", 16f * dp, 78f * dp, 13f, 0xFFFFD23F.toInt(), Paint.Align.LEFT)
+            if (streak != cStreakVal) { cStreakVal = streak; cStreakTxt = "STREAK $streak" }
+            label(c, cStreakTxt, 16f * dp, 78f * dp, 13f, 0xFFFFD23F.toInt(), Paint.Align.LEFT)
         }
 
         // reverse tag

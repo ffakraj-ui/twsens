@@ -98,6 +98,8 @@ class Sfx {
         bg.post { playNow(buf) }
     }
 
+    private val trackCache = java.util.IdentityHashMap<ShortArray, AudioTrack>()
+
     private fun playNow(buf: ShortArray) {
         try {
             synchronized(tapLock) {
@@ -108,30 +110,33 @@ class Sfx {
             }
         } catch (e: Exception) { }
         try {
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(rate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(buf.size * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-            track.write(buf, 0, buf.size)
+            var track = trackCache[buf]
+            if (track == null) {
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(buf.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(buf, 0, buf.size)
+                trackCache[buf] = track
+            }
+            // reuse: rewind + play (no new AudioTrack per sound)
+            try { track.stop() } catch (e: Exception) { }
+            try { track.reloadStaticData() } catch (e: Exception) { }
             track.setVolume(volume)
             track.play()
-            val ms = (buf.size * 1000L / rate) + 120
-            bg.postDelayed({
-                try { track.stop(); track.release() } catch (e: Exception) { /* ignore */ }
-            }, ms)
         } catch (e: Exception) { /* sound is a nice-to-have */ }
     }
 

@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var uprightBitmap: Bitmap? = null   // same frame, rotated upright
     private var lastDetect = 0L
     private var lastLoadTry = 0L
+    private var loadTries = 0
 
     private val photoLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -111,7 +112,13 @@ class MainActivity : ComponentActivity() {
         // mini preview: invisible (alpha 0) outside the game, never GONE, so the camera surface stays alive
         gameView.onLiveCam = { show ->
             previewView.alpha = if (show) 1f else 0f
-            if (show && cameraStarted) bindCamera()
+            if (show) {
+                if (!cameraStarted) ensureCamera()
+            } else if (cameraStarted) {
+                // menus / result screens: camera band karo (battery + heat)
+                try { cameraProvider?.unbindAll() } catch (e: Exception) { }
+                cameraStarted = false
+            }
         }
         previewView.alpha = if (gameView.isPreviewVisible()) 1f else 0f
 
@@ -193,29 +200,33 @@ class MainActivity : ComponentActivity() {
 
     /** saare run JSONs ko ek file me jodkar share sheet se bhej do */
     private fun exportData() {
-        try {
-            val dir = java.io.File(filesDir, "data/runs")
-            val files = dir.listFiles()?.sortedBy { it.name } ?: emptyList()
-            if (files.isEmpty()) return
-            val sb = StringBuilder("[\n")
-            files.forEachIndexed { i, f ->
-                sb.append(f.readText())
-                if (i < files.size - 1) sb.append(",\n") else sb.append("\n")
+        Thread {
+            try {
+                val dir = java.io.File(filesDir, "data/runs")
+                val files = dir.listFiles()?.sortedBy { it.name } ?: emptyList()
+                if (files.isEmpty()) return@Thread
+                val sb = StringBuilder("[\n")
+                files.forEachIndexed { i, f ->
+                    sb.append(f.readText())
+                    if (i < files.size - 1) sb.append(",\n") else sb.append("\n")
+                }
+                sb.append("]")
+                val out = java.io.File(cacheDir, "dodge_data.json")
+                out.writeText(sb.toString())
+                val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", out)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Dodge the Walls data")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread {
+                    try { startActivity(Intent.createChooser(intent, "Export data")) } catch (e: Exception) { }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "export failed", e)
             }
-            sb.append("]")
-            val out = java.io.File(cacheDir, "dodge_data.json")
-            out.writeText(sb.toString())
-            val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", out)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/json"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Dodge the Walls data")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(intent, "Export data"))
-        } catch (e: Exception) {
-            Log.w(TAG, "export failed", e)
-        }
+        }.start()
     }
 
     private fun ensureCamera() {
@@ -298,8 +309,9 @@ class MainActivity : ComponentActivity() {
         val lm = landmarker
         if (lm == null) {
             // model not ready yet (or a load failed): try again now and then
-            if (t - lastLoadTry > 1500) {
+            if (t - lastLoadTry > 1500 && loadTries < 8) {
                 lastLoadTry = t
+                loadTries++
                 loadLandmarker()
             }
             image.close()
@@ -362,9 +374,9 @@ class MainActivity : ComponentActivity() {
                 val fw = kotlin.math.abs(f[454].x() - f[234].x())
                 val noseY = f[1].y()
                 val faceH = kotlin.math.abs(f[152].y() - f[10].y()).coerceAtLeast(0.03f)
-                runOnUiThread { gameView.onFace(x, y, fw, noseY, faceH) }
+                gameView.setFaceData(x, y, fw, noseY, faceH)
             } else {
-                runOnUiThread { gameView.onNoFace() }
+                gameView.setNoFaceNow()
             }
         } catch (e: Exception) {
             Log.w(TAG, "analyze failed", e)
@@ -396,7 +408,7 @@ class MainActivity : ComponentActivity() {
             startMicCapture()
         }
         gameView.onResumeGame()
-        if (cameraStarted) bindCamera() else ensureCamera()
+        if (gameView.isPreviewVisible()) ensureCamera()
     }
 
     override fun onDestroy() {
