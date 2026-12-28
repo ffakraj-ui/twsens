@@ -54,6 +54,7 @@ class VideoRecorder(private val context: Context) {
     private var frozen = false
     private var active = false
     private var fullMode = false
+    private var windowFrames = MAX_FRAMES
     private var lastGame: Bitmap? = null
 
     private val lock = Any()
@@ -82,11 +83,12 @@ class VideoRecorder(private val context: Context) {
     // ---- public API ---------------------------------------------------------
 
     /** start a fresh rolling buffer for a new run */
-    fun startRun(full: Boolean = false) {
+    fun startRun(full: Boolean = false, seconds: Int = 30) {
         handler.post {
             try {
                 resetInternal()
                 fullMode = full
+                windowFrames = seconds.coerceIn(10, 120) * FPS
                 startEncoder()
             } catch (e: Exception) {
                 active = false
@@ -242,7 +244,7 @@ class VideoRecorder(private val context: Context) {
                         buf.position(info.offset)
                         buf.get(data)
                         ring.addLast(Sample(data, info.presentationTimeUs, info.flags))
-                        val cap = if (fullMode) FULL_MAX_FRAMES else MAX_FRAMES
+                        val cap = if (fullMode) FULL_MAX_FRAMES else windowFrames
                         while (!frozen && ring.size > cap) ring.removeFirst()
                     }
                 }
@@ -378,6 +380,7 @@ class VideoRecorder(private val context: Context) {
             path.reset()
             path.addRoundRect(cp, 22f, 22f, Path.Direction.CW)
             c.clipPath(path)
+            c.scale(-1f, 1f, cp.centerX(), cp.centerY())     // mirror: left is left
             val sc = maxOf(cp.width() / cam.width, cp.height() / cam.height)
             val dw = cam.width * sc
             val dh = cam.height * sc
@@ -643,8 +646,14 @@ class VideoRecorder(private val context: Context) {
             muxer.writeSampleData(vTrack, ByteBuffer.wrap(s.data), bi)
         }
         if (audio != null && aTrack >= 0) {
+            // audio ko video ke end par align karo (chhota ho to aage, lamba ho to shuru se kaato)
+            val videoDur = ring.last().ptsUs - base
+            val audioDur = audio.samples.last().ptsUs
+            val shift = videoDur - audioDur
             for (s in audio.samples) {
-                bi.set(0, s.data.size, s.ptsUs, s.flags)
+                val pts = s.ptsUs + shift
+                if (pts < 0) continue
+                bi.set(0, s.data.size, pts, s.flags)
                 muxer.writeSampleData(aTrack, ByteBuffer.wrap(s.data), bi)
             }
         }

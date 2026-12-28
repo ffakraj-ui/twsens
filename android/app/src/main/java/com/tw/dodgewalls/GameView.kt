@@ -300,7 +300,9 @@ class GameView(context: Context) : View(context) {
     // ---- save video (last 30 s) --------------------------------------------
     private var recOn = false              // settings: record gameplay
     private var micOn = false              // settings: mic audio in the video
-    private var recFull = false            // settings: record the whole run
+    private var recFull = false            // (old) full video toggle
+    private var recFullEndless = false     // settings: full endless run
+    private var recWindow = 30             // settings: rolling window for endless (30 / 60 s)
     private var recorder: VideoRecorder? = null
     private var recGameBmp: Bitmap? = null
     private var recFrameAt = 0.0
@@ -379,7 +381,8 @@ class GameView(context: Context) : View(context) {
         dataOn = prefs.getBoolean("data", true)
         recOn = prefs.getBoolean("record", false)
         micOn = prefs.getBoolean("mic", false)
-        recFull = prefs.getBoolean("fullvideo", false)
+        recFullEndless = prefs.getBoolean("fullendless", false)
+        recWindow = prefs.getInt("window", 30)
         recorder = VideoRecorder(context)
         sensLevel = prefs.getInt("sens", 1)
         vibrateOn = prefs.getBoolean("vibrate", true)
@@ -585,8 +588,10 @@ class GameView(context: Context) : View(context) {
     private fun beginRecording() {
         videoState = 0
         if (!recOn) return
-        recorder?.startRun(recFull)
-        sfx.tapStart()
+        if (endless) recorder?.startRun(recFullEndless, recWindow)
+        else recorder?.startRun(true, 30)          // levels: poora level save hota hai
+        val full = if (endless) recFullEndless else true
+        sfx.tapStart(if (full) 320 else recWindow + 8)
     }
 
     private fun beginCalib() {
@@ -1321,7 +1326,8 @@ class GameView(context: Context) : View(context) {
     private fun saveVideoNow() {
         if (!recOn || videoState == 1) return
         videoState = 1
-        val pcm = (if (micOn) micProvider?.invoke() else null) ?: sfx.tapLast(30)
+        val fullRun = if (endless) recFullEndless else true
+        val pcm = (if (micOn) micProvider?.invoke() else null) ?: sfx.tapLast(if (fullRun) 320 else recWindow + 4)
         val stars = if (endless) 3 else currentStars()
         recorder?.save(levelWon && !endless, stars, score, pcm) { ok ->
             post {
@@ -2210,6 +2216,8 @@ class GameView(context: Context) : View(context) {
     private val micBtn = RectF()
     private val videoBtn = RectF()
     private val fullBtn = RectF()
+    private val win30Btn = RectF()
+    private val win60Btn = RectF()
     private val saveVideoBtn = RectF()
     private val confirmYes = RectF()
     private val confirmNo = RectF()
@@ -2421,15 +2429,36 @@ class GameView(context: Context) : View(context) {
         micBtn.set(rMic)
         toggle(rMic, micOn)
 
-        val rFull = row2("FULL VIDEO", "save the whole run, not only the last 30s", recFull)
+        val rFull = row2("FULL ENDLESS", "save the whole endless run (off = last 30/60 s)", recFullEndless)
         fullBtn.set(rFull)
-        toggle(rFull, recFull)
+        toggle(rFull, recFullEndless)
+
+        // window selector: 30 s / 60 s
+        txt.textAlign = Paint.Align.LEFT
+        txt.textSize = 14f * sp
+        txt.color = Color.WHITE
+        c.drawText("ENDLESS CLIP LENGTH", left + 4f * dp, y + 6f * dp, txt)
+        val sw = (rowW - 10f * dp) / 2f
+        val sy = y + 18f * dp
+        val opts = intArrayOf(30, 60)
+        for (i in 0..1) {
+            val r = RectF(left + i * (sw + 10f * dp), sy, left + i * (sw + 10f * dp) + sw, sy + 46f * dp)
+            fill.color = if (recWindow == opts[i]) 0xFF5EEAD4.toInt() else 0x14FFFFFF
+            c.drawRoundRect(r, 12f * dp, 12f * dp, fill)
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 14f * sp
+            txt.color = if (recWindow == opts[i]) 0xFF04211C.toInt() else Color.WHITE
+            c.drawText(opts[i].toString() + " SEC", r.centerX(), r.centerY() + 5f * sp, txt)
+            if (i == 0) win30Btn.set(r) else win60Btn.set(r)
+        }
+        y = sy + 46f * dp + 20f * dp
 
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 12f * sp
         txt.color = 0xFF7FA596.toInt()
-        c.drawText("video saves to Movies/DodgeTheWalls", cx, y + 20f * dp, txt)
-        c.drawText("nothing is uploaded anywhere", cx, y + 44f * dp, txt)
+        c.drawText("levels always save the full game", cx, y + 8f * dp, txt)
+        c.drawText("video saves to Movies/DodgeTheWalls", cx, y + 32f * dp, txt)
+        c.drawText("nothing is uploaded anywhere", cx, y + 56f * dp, txt)
 
         drawTopBack(c, backBtn)
         drawRecConfirm(c)
@@ -3391,8 +3420,18 @@ class GameView(context: Context) : View(context) {
                         return true
                     }
                     if (fullBtn.contains(x, y)) {
-                        recFull = !recFull
-                        prefs.edit().putBoolean("fullvideo", recFull).apply()
+                        recFullEndless = !recFullEndless
+                        prefs.edit().putBoolean("fullendless", recFullEndless).apply()
+                        sfx.tick(); return true
+                    }
+                    if (win30Btn.contains(x, y)) {
+                        recWindow = 30
+                        prefs.edit().putInt("window", 30).apply()
+                        sfx.tick(); return true
+                    }
+                    if (win60Btn.contains(x, y)) {
+                        recWindow = 60
+                        prefs.edit().putInt("window", 60).apply()
                         sfx.tick(); return true
                     }
                     if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_SETTINGS); return true }

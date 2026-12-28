@@ -140,7 +140,7 @@ class Sfx {
     private val tapLock = Any()
     private var tapOn = false
     private var tapPaused = false
-    private val tapBuf = ShortArray(rate * 32)
+    private var tapBuf = ShortArray(rate * 32)
     private var tapWrite = 0
     private var tapTotal = 0L
     private val tapVoices = ArrayList<ShortArray>()
@@ -149,9 +149,11 @@ class Sfx {
     private var tapMusicOn = false
     private var tapThread: Thread? = null
 
-    fun tapStart() {
+    fun tapStart(maxSeconds: Int = 64) {
         synchronized(tapLock) {
             if (tapOn) return
+            val want = maxSeconds.coerceIn(16, 400)
+            if (tapBuf.size < rate * want) tapBuf = ShortArray(rate * want)
             tapOn = true
             tapPaused = false
             tapWrite = 0
