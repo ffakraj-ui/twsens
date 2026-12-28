@@ -296,6 +296,17 @@ class GameView(context: Context) : View(context) {
     private var saveMsg = ""
     // ---- run data recording (settings toggle, default ON) -------------------
     private var dataOn = true
+    // ---- save video (last 30 s) --------------------------------------------
+    private var recOn = false              // settings: record gameplay
+    private var micOn = false              // settings: mic audio in the video
+    private var recorder: VideoRecorder? = null
+    private var recGameBmp: Bitmap? = null
+    private var recFrameAt = 0.0
+    private var videoState = 0             // 0 none, 1 saving, 2 saved, 3 failed
+    private var recConfirm = false
+    var camProvider: (() -> Bitmap?)? = null
+    var micProvider: (() -> ShortArray?)? = null
+    var onRequestMic: (() -> Unit)? = null
     private val runEvents = ArrayList<String>()
     private var hintAt = 0.0
     private var matchedAt = 0.0
@@ -363,6 +374,9 @@ class GameView(context: Context) : View(context) {
             ed.apply()
         }
         dataOn = prefs.getBoolean("data", true)
+        recOn = prefs.getBoolean("record", false)
+        micOn = prefs.getBoolean("mic", false)
+        recorder = VideoRecorder(context)
         sensLevel = prefs.getInt("sens", 1)
         vibrateOn = prefs.getBoolean("vibrate", true)
         endlessBest = prefs.getInt("endless_best", -1)
@@ -560,7 +574,15 @@ class GameView(context: Context) : View(context) {
         powerNextAt = 18 + Random.nextInt(0, 20)
         sharePhoto = null
         resetGame()
+        beginRecording()
         beginCalib()
+    }
+
+    private fun beginRecording() {
+        videoState = 0
+        if (!recOn) return
+        recorder?.startRun()
+        sfx.tapStart()
     }
 
     private fun beginCalib() {
@@ -588,6 +610,7 @@ class GameView(context: Context) : View(context) {
             prefs.edit().putInt("endless_best_score", endlessBestScore).apply()
         }
         writeRunLog(false)
+        if (recOn) { recorder?.freeze(); sfx.tapSuspend() }
         setPhase(PHASE_OVER)
         nearestWall = null
         sfxEnd()
@@ -600,6 +623,7 @@ class GameView(context: Context) : View(context) {
         totalWalls = sp.walls
         maxHits = sp.maxHits
         resetGame()          // counters + walls abhi reset, countdown se pehle
+        beginRecording()
         beginCalib()
     }
 
@@ -891,6 +915,7 @@ class GameView(context: Context) : View(context) {
             prefs.edit().putInt("best", bestHits).apply()
         }
         writeRunLog(levelWon)
+        if (recOn) { recorder?.freeze(); sfx.tapSuspend() }
         sfxEnd()
     }
 
@@ -1238,7 +1263,61 @@ class GameView(context: Context) : View(context) {
         }
 
         render(c)
+        captureVideoFrame()
         invalidate()
+    }
+
+    // ---- save video: frame capture -----------------------------------------
+
+    private fun captureVideoFrame() {
+        if (!recOn || phase != PHASE_PLAY) return
+        val rec = recorder ?: return
+        val t = System.nanoTime() / 1_000_000.0
+        if (t - recFrameAt < 1000.0 / VideoRecorder.FPS - 4.0) return
+        recFrameAt = t
+        try {
+            val w = 540
+            val h = ((w * chh / cw).toInt() / 2) * 2
+            if (h < 100) return
+            var bmp = recGameBmp
+            if (bmp == null || bmp.width != w || bmp.height != h) {
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                recGameBmp = bmp
+            }
+            val cv = Canvas(bmp)
+            cv.save()
+            cv.scale(w / cw, h / chh)
+            render(cv)
+            cv.restore()
+            rec.offerFrame(bmp, camProvider?.invoke(), wallLabelText(), wallProgressValue())
+        } catch (e: Exception) { }
+    }
+
+    private fun wallLabelText(): String {
+        val n = dodged + hits + 1
+        return if (endless) "WALL $n" else "WALL " + min(n, totalWalls) + "/" + totalWalls
+    }
+
+    private fun wallProgressValue(): Float =
+        if (endless) hearts / 10f else (dodged + hits).toFloat() / max(1, totalWalls)
+
+    private fun currentStars(): Int = when {
+        hits == 0 -> 3
+        hits <= max(1, maxHits / 2) -> 2
+        else -> 1
+    }
+
+    private fun saveVideoNow() {
+        if (!recOn || videoState == 1) return
+        videoState = 1
+        val pcm = (if (micOn) micProvider?.invoke() else null) ?: sfx.tapLast(30)
+        val stars = if (endless) 3 else currentStars()
+        recorder?.save(levelWon && !endless, stars, score, pcm) { ok ->
+            post {
+                videoState = if (ok) 2 else 3
+                invalidate()
+            }
+        }
     }
 
     private fun render(c: Canvas) {
@@ -2022,6 +2101,14 @@ class GameView(context: Context) : View(context) {
             }
         }
 
+        // REC dot while recording
+        if (recOn && phase == PHASE_PLAY) {
+            val blink = ((now / 500).toInt() % 2 == 0)
+            fill.color = if (blink) 0xFFFF3D5A.toInt() else 0x55FF3D5A
+            c.drawCircle(cw - 22f * dp, 70f * dp, 5f * dp, fill)
+            label(c, "REC", cw - 32f * dp, 74f * dp, 10f, 0xFFFF7A95.toInt(), Paint.Align.RIGHT)
+        }
+
         // streak chip (left, below the pause button)
         if (streak >= 3 && phase == PHASE_PLAY) {
             label(c, "STREAK $streak", 16f * dp, 78f * dp, 13f, 0xFFFFD23F.toInt(), Paint.Align.LEFT)
@@ -2097,6 +2184,11 @@ class GameView(context: Context) : View(context) {
     private val levelsCard = RectF()
     private val levelsHomeBtn = RectF()
     private val dataBtn = RectF()
+    private val recBtn = RectF()
+    private val micBtn = RectF()
+    private val saveVideoBtn = RectF()
+    private val confirmYes = RectF()
+    private val confirmNo = RectF()
     private val exportBtn = RectF()
     private val saveBtn = RectF()
     private val shareBtn = RectF()
@@ -2138,6 +2230,11 @@ class GameView(context: Context) : View(context) {
         // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
         if (p == PHASE_PAUSE) sfx.pausePower()
         else if (old == PHASE_PAUSE) sfx.resumePower()
+        if (recOn) {
+            if (p == PHASE_PAUSE) sfx.tapSuspend()
+            else if (old == PHASE_PAUSE) sfx.tapResume()
+            if (p == PHASE_HOME || p == PHASE_LEVELS || p == PHASE_MODE) { recorder?.cancel(); sfx.tapStop() }
+        }
         // music: menu screens -> calm loop, gameplay -> game loop
         if (p == PHASE_HOME || p == PHASE_MODE || p == PHASE_LEVELS || p == PHASE_HOWTO || p == PHASE_SETTINGS || p == PHASE_SOON) {
             sfx.startMusic(0)
@@ -2259,9 +2356,9 @@ class GameView(context: Context) : View(context) {
         val rowW = 290f * dp
         val left = cx - rowW / 2f
         val right = cx + rowW / 2f
-        var y = chh * 0.16f
-        val rowH = 58f * dp
-        val gap = 12f * dp
+        var y = chh * 0.13f
+        val rowH = 48f * dp
+        val gap = 7f * dp
 
         fun row(title: String, sub: String, on: Boolean): RectF {
             val r = RectF(left, y, right, y + rowH)
@@ -2317,6 +2414,24 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
         fill.color = Color.WHITE
         c.drawCircle(if (dataOn) rData.right - 30f * dp else rData.right - 56f * dp, rData.centerY(), 11f * dp, fill)
+
+        // RECORD GAMEPLAY toggle (default OFF)
+        val rRec = row("RECORD GAMEPLAY", "saves your last 30s with your face", recOn)
+        recBtn.set(rRec)
+        fill.color = if (recOn) 0xFF5EEAD4.toInt() else 0x44FFFFFF
+        rect.set(rRec.right - 70f * dp, rRec.centerY() - 14f * dp, rRec.right - 16f * dp, rRec.centerY() + 14f * dp)
+        c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+        fill.color = Color.WHITE
+        c.drawCircle(if (recOn) rRec.right - 30f * dp else rRec.right - 56f * dp, rRec.centerY(), 11f * dp, fill)
+
+        // MIC toggle (default OFF)
+        val rMic = row("MIC", "mic audio in the saved video", micOn)
+        micBtn.set(rMic)
+        fill.color = if (micOn) 0xFF5EEAD4.toInt() else 0x44FFFFFF
+        rect.set(rMic.right - 70f * dp, rMic.centerY() - 14f * dp, rMic.right - 16f * dp, rMic.centerY() + 14f * dp)
+        c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+        fill.color = Color.WHITE
+        c.drawCircle(if (micOn) rMic.right - 30f * dp else rMic.right - 56f * dp, rMic.centerY(), 11f * dp, fill)
 
         // SENSITIVITY (3 buttons)
         txt.textAlign = Paint.Align.LEFT
@@ -2389,6 +2504,41 @@ class GameView(context: Context) : View(context) {
         c.drawText(dataStats(), cx, exportBtn.centerY() + 14f * dp, txt)
 
         drawTopBack(c, settingsBackBtn)
+
+        if (recConfirm) {
+            fill.color = 0xE6080C18.toInt()
+            c.drawRect(0f, 0f, cw, chh, fill)
+            rect.set(cw * 0.08f, chh * 0.30f, cw * 0.92f, chh * 0.70f)
+            fill.color = 0xFF141B3C.toInt()
+            c.drawRoundRect(rect, 24f * dp, 24f * dp, fill)
+            stroke.color = 0xFF5EEAD4.toInt()
+            stroke.strokeWidth = 1.6f * dp
+            c.drawRoundRect(rect, 24f * dp, 24f * dp, stroke)
+
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 22f * sp
+            txt.color = 0xFFFFD34D.toInt()
+            c.drawText("RECORD GAMEPLAY?", cx, rect.top + 52f * dp, txt)
+            txt.textSize = 14f * sp
+            txt.color = 0xFFB8D6C8.toInt()
+            c.drawText("Your last 30 seconds of gameplay", cx, rect.top + 96f * dp, txt)
+            c.drawText("and your face will be saved on this", cx, rect.top + 120f * dp, txt)
+            c.drawText("phone when you tap Save Video.", cx, rect.top + 144f * dp, txt)
+            c.drawText("Nothing is uploaded anywhere.", cx, rect.top + 178f * dp, txt)
+
+            val bw2 = (rect.width() - 60f * dp) / 2f
+            confirmYes.set(rect.left + 20f * dp, rect.bottom - 62f * dp, rect.left + 20f * dp + bw2, rect.bottom - 18f * dp)
+            confirmNo.set(rect.right - 20f * dp - bw2, rect.bottom - 62f * dp, rect.right - 20f * dp, rect.bottom - 18f * dp)
+            fill.color = 0xFF5EEAD4.toInt()
+            c.drawRoundRect(confirmYes, 14f * dp, 14f * dp, fill)
+            fill.color = 0x22FFFFFF
+            c.drawRoundRect(confirmNo, 14f * dp, 14f * dp, fill)
+            txt.textSize = 16f * sp
+            txt.color = 0xFF04211C.toInt()
+            c.drawText("ALLOW", confirmYes.centerX(), confirmYes.centerY() + 6f * sp, txt)
+            txt.color = Color.WHITE
+            c.drawText("CANCEL", confirmNo.centerX(), confirmNo.centerY() + 6f * sp, txt)
+        }
     }
 
     private fun drawHowTo(c: Canvas) {
@@ -2510,6 +2660,27 @@ class GameView(context: Context) : View(context) {
         c.drawText("TAP TO START", cx, chh * 0.78f, txt)
     }
 
+    private fun videoBtnLabel(): String = when (videoState) {
+        1 -> "SAVING..."
+        2 -> "SAVED"
+        3 -> "SAVE FAILED"
+        else -> "SAVE VIDEO"
+    }
+
+    private fun drawSaveVideoButton(c: Canvas, y: Float) {
+        if (!recOn) return
+        saveVideoBtn.set(cx - 120f * dp, y, cx + 120f * dp, y + 42f * dp)
+        fill.color = 0x22FFFFFF
+        c.drawRoundRect(saveVideoBtn, 12f * dp, 12f * dp, fill)
+        stroke.color = if (videoState == 2) 0xFF5EEAD4.toInt() else 0xFFFFD34D.toInt()
+        stroke.strokeWidth = 1.4f * dp
+        c.drawRoundRect(saveVideoBtn, 12f * dp, 12f * dp, stroke)
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 14f * sp
+        txt.color = if (videoState == 2) 0xFF5EEAD4.toInt() else 0xFFFFD34D.toInt()
+        c.drawText(videoBtnLabel(), cx, saveVideoBtn.centerY() + 5f * sp, txt)
+    }
+
     private fun drawShareCard(c: Canvas) {
         fill.shader = null
         fill.color = 0xFFFFD23F.toInt()
@@ -2625,12 +2796,25 @@ class GameView(context: Context) : View(context) {
             )
 
             val bw = 230f * dp
-            saveBtn.set(cx - bw / 2f, chh * 0.79f, cx + bw / 2f, chh * 0.79f + 52f * dp)
-            fill.color = 0xFF0E1630.toInt()
-            c.drawRoundRect(saveBtn, 16f * dp, 16f * dp, fill)
-            txt.textSize = 18f * sp
-            txt.color = 0xFFFFD23F.toInt()
-            c.drawText("SAVE", cx, saveBtn.centerY() + 6f * sp, txt)
+            if (recOn) {
+                val bw2 = (bw - 10f * dp) / 2f
+                saveBtn.set(cx - bw / 2f, chh * 0.79f, cx - bw / 2f + bw2, chh * 0.79f + 52f * dp)
+                saveVideoBtn.set(cx + bw / 2f - bw2, chh * 0.79f, cx + bw / 2f, chh * 0.79f + 52f * dp)
+                fill.color = 0xFF0E1630.toInt()
+                c.drawRoundRect(saveBtn, 16f * dp, 16f * dp, fill)
+                c.drawRoundRect(saveVideoBtn, 16f * dp, 16f * dp, fill)
+                txt.textSize = 15f * sp
+                txt.color = 0xFFFFD23F.toInt()
+                c.drawText("SAVE", saveBtn.centerX(), saveBtn.centerY() + 6f * sp, txt)
+                c.drawText(videoBtnLabel(), saveVideoBtn.centerX(), saveVideoBtn.centerY() + 6f * sp, txt)
+            } else {
+                saveBtn.set(cx - bw / 2f, chh * 0.79f, cx + bw / 2f, chh * 0.79f + 52f * dp)
+                fill.color = 0xFF0E1630.toInt()
+                c.drawRoundRect(saveBtn, 16f * dp, 16f * dp, fill)
+                txt.textSize = 18f * sp
+                txt.color = 0xFFFFD23F.toInt()
+                c.drawText("SAVE", cx, saveBtn.centerY() + 6f * sp, txt)
+            }
 
             val half = 110f * dp
             againBtn.set(cx - half - 6f * dp, chh * 0.79f + 62f * dp, cx - 6f * dp, chh * 0.79f + 110f * dp)
@@ -2781,6 +2965,8 @@ class GameView(context: Context) : View(context) {
         c.drawText("HOME", homeBtn.centerX(), homeBtn.centerY() + 5f * sp, txt)
         c.drawText(if (levelWon) "REPLAY" else "LEVELS", levelsBtn.centerX(), levelsBtn.centerY() + 5f * sp, txt)
         c.drawText("SHARE", shareBtn.centerX(), shareBtn.centerY() + 5f * sp, txt)
+
+        drawSaveVideoButton(c, chh * 0.885f)
     }
 
     // ---- mode select (Levels / Limitless) ---------------------------------
@@ -3072,6 +3258,36 @@ class GameView(context: Context) : View(context) {
                         prefs.edit().putBoolean("vibrate", vibrateOn).apply()
                         sfx.tick(); return true
                     }
+                    if (recConfirm) {
+                        if (confirmYes.contains(x, y)) {
+                            recConfirm = false
+                            recOn = true
+                            prefs.edit().putBoolean("record", true).apply()
+                            sfx.tick()
+                            return true
+                        }
+                        if (confirmNo.contains(x, y)) { recConfirm = false; sfx.tick(); return true }
+                        return true
+                    }
+                    if (recBtn.contains(x, y)) {
+                        sfx.tick()
+                        if (recOn) {
+                            recOn = false
+                            prefs.edit().putBoolean("record", false).apply()
+                            recorder?.cancel()
+                            sfx.tapStop()
+                        } else {
+                            recConfirm = true
+                        }
+                        return true
+                    }
+                    if (micBtn.contains(x, y)) {
+                        micOn = !micOn
+                        prefs.edit().putBoolean("mic", micOn).apply()
+                        if (micOn) onRequestMic?.invoke()
+                        sfx.tick()
+                        return true
+                    }
                     if (dataBtn.contains(x, y)) {
                         dataOn = !dataOn
                         prefs.edit().putBoolean("data", dataOn).apply()
@@ -3154,6 +3370,7 @@ class GameView(context: Context) : View(context) {
                         if (backBtn.contains(x, y)) { sfx.tick(); shareOpen = false; return true }
                         return true
                     }
+                    if (recOn && saveVideoBtn.contains(x, y)) { sfx.tick(); saveVideoNow(); return true }
                     if (endless) {
                         if (photoBox.contains(x, y)) { sfx.tick(); onPickPhoto?.invoke(); return true }
                         if (saveBtn.contains(x, y)) { sfx.tick(); saveShareCard(); return true }

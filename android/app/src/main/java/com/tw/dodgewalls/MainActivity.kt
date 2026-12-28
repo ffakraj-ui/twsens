@@ -2,6 +2,9 @@ package com.tw.dodgewalls
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -42,7 +45,7 @@ class MainActivity : ComponentActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var cameraStarted = false
     private var reuseBitmap: Bitmap? = null     // padded camera frame
-    private var uprightBitmap: Bitmap? = null   // same frame, rotated upright
+    @Volatile private var uprightBitmap: Bitmap? = null   // same frame, rotated upright
     private var lastDetect = 0L
     private var lastLoadTry = 0L
 
@@ -102,6 +105,9 @@ class MainActivity : ComponentActivity() {
         gameView.onStart = { ensureCamera() }
         gameView.onPickPhoto = { try { photoLauncher.launch("image/*") } catch (e: Exception) { Log.w(TAG, "picker failed", e) } }
         gameView.onExportData = { exportData() }
+        gameView.camProvider = { uprightBitmap }
+        gameView.micProvider = { micLast30() }
+        gameView.onRequestMic = { requestMic() }
         // mini preview: invisible (alpha 0) outside the game, never GONE, so the camera surface stays alive
         gameView.onLiveCam = { show ->
             previewView.alpha = if (show) 1f else 0f
@@ -111,6 +117,78 @@ class MainActivity : ComponentActivity() {
 
         // load the face model on a background thread so the first tap is instant
         executor.execute { loadLandmarker() }
+    }
+
+    // ---- mic capture (only when the MIC toggle is on) -----------------------
+
+    private var micThread: Thread? = null
+    @Volatile private var micOn = false
+    private val micBuf = ShortArray(22050 * 32)
+    private var micWrite = 0
+    private var micTotal = 0L
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startMicCapture()
+    }
+
+    fun requestMic() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startMicCapture()
+        } else {
+            try { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) } catch (e: Exception) { }
+        }
+    }
+
+    private fun startMicCapture() {
+        if (micThread != null) return
+        micOn = true
+        micThread = Thread {
+            var rec: AudioRecord? = null
+            try {
+                val min = AudioRecord.getMinBufferSize(22050, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                rec = AudioRecord(
+                    MediaRecorder.AudioSource.MIC, 22050,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(min, 4096)
+                )
+                rec.startRecording()
+                val tmp = ShortArray(2048)
+                while (micOn) {
+                    val n = rec.read(tmp, 0, tmp.size)
+                    if (n > 0) {
+                        synchronized(micBuf) {
+                            for (i in 0 until n) {
+                                micBuf[micWrite] = tmp[i]
+                                micWrite = (micWrite + 1) % micBuf.size
+                                micTotal++
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) { }
+            try { rec?.stop(); rec?.release() } catch (e: Exception) { }
+        }.also { it.isDaemon = true; it.start() }
+    }
+
+    private fun stopMicCapture() {
+        micOn = false
+        micThread = null
+    }
+
+    private fun micLast30(): ShortArray? {
+        synchronized(micBuf) {
+            val want = minOf(micTotal, 22050L * 30).toInt()
+            if (want <= 0) return null
+            val out = ShortArray(want)
+            var idx = ((micWrite - want) % micBuf.size + micBuf.size) % micBuf.size
+            for (i in 0 until want) {
+                out[i] = micBuf[idx]
+                idx = (idx + 1) % micBuf.size
+            }
+            return out
+        }
     }
 
     /** saare run JSONs ko ek file me jodkar share sheet se bhej do */
@@ -299,6 +377,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         gameView.onAppPaused()
         gameView.onPauseGame()
+        stopMicCapture()
     }
 
     private fun setupBack() {
@@ -311,6 +390,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val p = getSharedPreferences("dodgewalls", MODE_PRIVATE)
+        if (p.getBoolean("record", false) && p.getBoolean("mic", false) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startMicCapture()
+        }
         gameView.onResumeGame()
         if (cameraStarted) bindCamera() else ensureCamera()
     }

@@ -100,6 +100,14 @@ class Sfx {
 
     private fun playNow(buf: ShortArray) {
         try {
+            synchronized(tapLock) {
+                if (tapOn && tapVoices.size < 12) {
+                    tapVoices.add(buf)
+                    tapVoicePos.add(0)
+                }
+            }
+        } catch (e: Exception) { }
+        try {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -125,6 +133,99 @@ class Sfx {
                 try { track.stop(); track.release() } catch (e: Exception) { /* ignore */ }
             }, ms)
         } catch (e: Exception) { /* sound is a nice-to-have */ }
+    }
+
+    // ---- game sound tap (rolling mix for the saved video) -------------------
+
+    private val tapLock = Any()
+    private var tapOn = false
+    private var tapPaused = false
+    private val tapBuf = ShortArray(rate * 32)
+    private var tapWrite = 0
+    private var tapTotal = 0L
+    private val tapVoices = ArrayList<ShortArray>()
+    private val tapVoicePos = ArrayList<Int>()
+    private var tapMusicPos = 0
+    private var tapMusicOn = false
+    private var tapThread: Thread? = null
+
+    fun tapStart() {
+        synchronized(tapLock) {
+            if (tapOn) return
+            tapOn = true
+            tapPaused = false
+            tapWrite = 0
+            tapTotal = 0
+            tapVoices.clear()
+            tapVoicePos.clear()
+            tapMusicPos = 0
+            tapMusicOn = music != null
+            tapThread = Thread {
+                var last = System.nanoTime()
+                while (tapOn) {
+                    val t = System.nanoTime()
+                    val dtSec = ((t - last) / 1e9).coerceAtMost(0.2)
+                    last = t
+                    val n = (rate * dtSec).toInt().coerceAtLeast(1)
+                    synchronized(tapLock) {
+                        if (!tapPaused) {
+                            for (i in 0 until n) {
+                                var v = 0
+                                var k = 0
+                                while (k < tapVoices.size) {
+                                    val buf = tapVoices[k]
+                                    val pos = tapVoicePos[k]
+                                    if (pos < buf.size) {
+                                        v += buf[pos].toInt()
+                                        tapVoicePos[k] = pos + 1
+                                        k++
+                                    } else {
+                                        tapVoices.removeAt(k)
+                                        tapVoicePos.removeAt(k)
+                                    }
+                                }
+                                if (tapMusicOn) {
+                                    val mb = if (musicKind == 0) bMenu else bMusic
+                                    v += (mb[tapMusicPos % mb.size] * (0.55f * musicVolume)).toInt()
+                                    tapMusicPos++
+                                }
+                                if (v > 32767) v = 32767 else if (v < -32768) v = -32768
+                                tapBuf[tapWrite] = v.toShort()
+                                tapWrite = (tapWrite + 1) % tapBuf.size
+                                tapTotal++
+                            }
+                        }
+                    }
+                    try { Thread.sleep(15) } catch (e: Exception) { }
+                }
+            }.also { it.isDaemon = true; it.start() }
+        }
+    }
+
+    fun tapSuspend() { synchronized(tapLock) { tapPaused = true } }
+    fun tapResume() { synchronized(tapLock) { tapPaused = false } }
+
+    fun tapStop() {
+        synchronized(tapLock) {
+            tapOn = false
+            tapVoices.clear()
+            tapVoicePos.clear()
+        }
+    }
+
+    /** last [seconds] of the mixed game sound (null if nothing was recorded) */
+    fun tapLast(seconds: Int): ShortArray? {
+        synchronized(tapLock) {
+            val want = min(tapTotal, rate.toLong() * seconds).toInt()
+            if (want <= 0) return null
+            val out = ShortArray(want)
+            var idx = ((tapWrite - want) % tapBuf.size + tapBuf.size) % tapBuf.size
+            for (i in 0 until want) {
+                out[i] = tapBuf[idx]
+                idx = (idx + 1) % tapBuf.size
+            }
+            return out
+        }
     }
 
     // ---- encrypted sample assets (no raw wav in the APK) -------------------
@@ -413,6 +514,8 @@ class Sfx {
                 track.setVolume(0.55f * musicVolume)
                 track.play()
                 music = track
+                tapMusicOn = true
+                tapMusicPos = 0
             } catch (e: Exception) { /* ignore */ }
         }
     }
@@ -421,15 +524,18 @@ class Sfx {
         synchronized(musicLock) {
             try { music?.stop(); music?.release() } catch (e: Exception) { /* ignore */ }
             music = null
+            tapMusicOn = false
         }
     }
 
     fun pauseMusic() {
         synchronized(musicLock) { try { music?.pause() } catch (e: Exception) { /* ignore */ } }
+        tapMusicOn = false
     }
 
     fun resumeMusic() {
         synchronized(musicLock) { try { music?.play() } catch (e: Exception) { /* ignore */ } }
+        tapMusicOn = music != null
     }
 
     fun pass() { play(bPass) }
