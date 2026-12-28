@@ -209,6 +209,13 @@ class GameView(context: Context) : View(context) {
     private var baseY = 0.5f
     private var sideways = 0f
     private var liftSm = 0f
+    private var liftOff = 0f            // slow baseline of the resting lift (baseline offset fix)
+    private var jumpReadyAt = 0.0       // jump re-arms after this even if the head stays up
+    private var cdSx = 0f
+    private var cdSy = 0f
+    private var cdNose = 0f
+    private var cdFaceH = 0f
+    private var cdN = 0
     private var jumpArmed = true
     private var upAt = 0.0
 
@@ -621,6 +628,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun beginCalib() {
+        cdN = 0
         calibStart = 0.0
         calibSx = 0f
         calibSy = 0f
@@ -628,6 +636,8 @@ class GameView(context: Context) : View(context) {
         calibFaceH = 0f
         calibN = 0
         liftSm = 0f
+        liftOff = 0f
+        jumpReadyAt = 0.0
         up = false
         jumpArmed = true
         setPhase(PHASE_CALIB)
@@ -701,7 +711,7 @@ class GameView(context: Context) : View(context) {
         introUntil = now + 1600.0
     }
 
-    private val CENTER_TOL = LEAN_TH * 1.6f
+    private fun centerTol(): Float = leanTh() * 2.1f
 
     private fun sensMul(): Float = when (sensLevel) {
         0 -> 1.45f
@@ -726,7 +736,7 @@ class GameView(context: Context) : View(context) {
             GAP_JUMP -> up
             GAP_DUAL -> false
             // centre: thoda sa hilne par bhi pass, warna bich me chalti saans par hit lagta tha
-            else -> abs(sideways) < CENTER_TOL
+            else -> abs(sideways) < centerTol()
         }
     }
 
@@ -1007,6 +1017,13 @@ class GameView(context: Context) : View(context) {
                 setPhase(PHASE_COUNT)
                 countdownAt = now
             }
+        } else if (phase == PHASE_COUNT) {
+            // countdown ke dauraan bhi baseline banao (player asli khel position me hota hai)
+            cdSx += x
+            cdSy += y
+            cdNose += noseY
+            cdFaceH += faceH
+            cdN++
         } else if (phase == PHASE_PLAY || phase == PHASE_OVER) {
             readHead(x, y)
         }
@@ -1037,21 +1054,30 @@ class GameView(context: Context) : View(context) {
         val lift = max((baseNoseY - noseYNow) / fh, (baseY - headY) / fh)
         liftSm += (lift - liftSm) * 0.75f
 
+        // resting lift ka slow baseline: baseline offset (0.3-1.4 face heights) khud theek ho jata hai
+        liftOff += (liftSm - liftOff) * 0.0015f
+        val liftAdj = liftSm - liftOff
+
         // jump: sar jitna upar, utna upar; neeche aate hi band (max 1.5 s)
+        // 1.5 s baad 0.35 s ke cooldown par dobara jump ho sakta hai (sar upar rahe to bhi)
         val jt = jumpTh()
         if (up) {
-            if (liftSm < jt * 0.45f || now - upAt > JUMP_MS) {
+            if (liftAdj < jt * 0.45f) {
                 up = false
-                if (liftSm < jt * 0.45f) jumpArmed = true
+                jumpArmed = true
+            } else if (now - upAt > JUMP_MS) {
+                up = false
+                jumpArmed = false
+                jumpReadyAt = now + 350.0
             }
         } else if (jumpArmed) {
-            if (liftSm > jt) {
+            if (liftAdj > jt) {
                 up = true
                 upAt = now
                 jumpArmed = false
                 sfxJump()
             }
-        } else if (liftSm < jt * 0.45f) {
+        } else if (liftAdj < jt * 0.45f || now > jumpReadyAt) {
             jumpArmed = true
         }
 
@@ -1278,6 +1304,15 @@ class GameView(context: Context) : View(context) {
         if (phase == PHASE_COUNT) {
             val left = ceil(COUNTDOWN_S - (t - countdownAt) / 1000.0).toInt()
             if (left <= 0) {
+                if (cdN >= 5) {
+                    baseX = cdSx / cdN
+                    baseY = cdSy / cdN
+                    baseNoseY = cdNose / cdN
+                    baseFaceH = cdFaceH / cdN
+                    liftSm = 0f
+                    liftOff = 0f
+                }
+                cdN = 0
                 setPhase(PHASE_PLAY)
                 lastFaceAt = now          // auto-pause turant na ho
                 levelShown = 0
