@@ -342,12 +342,55 @@ class Sfx {
 
     private val bMusic by lazy { musicLoop() }
 
-    fun startMusic() {
+    // calm loop for the menu screens (no drums, soft pads)
+    private fun menuLoop(): ShortArray {
+        val n = (rate * 8.0).toInt()
+        val out = FloatArray(n)
+        fun putTone(startSec: Double, dur: Double, freq: Double, vol: Double) {
+            val s0 = (rate * startSec).toInt()
+            val len = (rate * dur).toInt()
+            var ph = 0.0
+            for (i in 0 until len) {
+                val idx = (s0 + i) % n
+                val t = i.toDouble() / len
+                ph += 2 * PI * freq / rate
+                val env = min(1.0, i / (rate * 0.15)) * (1.0 - t)
+                out[idx] += (sin(ph) * env * vol).toFloat()
+            }
+        }
+        val chords = arrayOf(
+            doubleArrayOf(220.0, 261.63, 329.63),
+            doubleArrayOf(174.61, 220.0, 261.63),
+            doubleArrayOf(196.0, 246.94, 293.66),
+            doubleArrayOf(164.81, 196.0, 246.94)
+        )
+        for (b in 0 until 4) {
+            for (f in chords[b]) {
+                putTone(b * 2.0, 2.4, f, 0.05)
+                putTone(b * 2.0, 2.4, f * 2, 0.02)
+            }
+        }
+        val mel = doubleArrayOf(440.0, 392.0, 523.25, 493.88, 440.0, 392.0, 329.63, 392.0)
+        for (i in 0 until 8) putTone(i * 1.0, 0.9, mel[i], 0.035)
+
+        var peak = 0f
+        for (v in out) peak = maxOf(peak, abs(v))
+        val scale = if (peak > 1f) 1f / peak else 1f
+        return ShortArray(n) { (out[it] * scale * Short.MAX_VALUE * 0.85f).toInt().toShort() }
+    }
+
+    private val bMenu by lazy { menuLoop() }
+    var musicKind = 1
+
+    fun startMusic(kind: Int = 1) {
         if (!enabled) return
         synchronized(musicLock) {
-            if (music != null) return
+            if (music != null && musicKind == kind) return
+            try { music?.stop(); music?.release() } catch (e: Exception) { }
+            music = null
+            musicKind = kind
             try {
-                val buf = bMusic
+                val buf = if (kind == 0) bMenu else bMusic
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()

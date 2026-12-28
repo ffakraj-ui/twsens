@@ -4,6 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.RadialGradient
@@ -1662,6 +1665,48 @@ class GameView(context: Context) : View(context) {
         stroke.alpha = 255
     }
 
+    // outline of the open region of a dual wall (top jump band + one floor gap), drawn as one shape
+    private fun drawDualOutline(c: Canvas, w: Wall, d: Float, good: Boolean, lw: Float) {
+        val jy1 = -H + 2f * CH3
+        path.reset()
+        path.moveTo(px(-W, d), py(-H, d))
+        path.lineTo(px(W, d), py(-H, d))
+        when (w.altGap) {
+            GAP_LEFT -> {
+                val ax1 = -W + CW3
+                path.lineTo(px(W, d), py(jy1, d))
+                path.lineTo(px(ax1, d), py(jy1, d))
+                path.lineTo(px(ax1, d), py(H, d))
+                path.lineTo(px(-W, d), py(H, d))
+            }
+            GAP_RIGHT -> {
+                val ax0 = W - CW3
+                path.lineTo(px(W, d), py(H, d))
+                path.lineTo(px(ax0, d), py(H, d))
+                path.lineTo(px(ax0, d), py(jy1, d))
+                path.lineTo(px(-W, d), py(jy1, d))
+            }
+            else -> {
+                val ax0 = -CW3 / 2f
+                val ax1 = CW3 / 2f
+                path.lineTo(px(W, d), py(jy1, d))
+                path.lineTo(px(ax1, d), py(jy1, d))
+                path.lineTo(px(ax1, d), py(H, d))
+                path.lineTo(px(ax0, d), py(H, d))
+                path.lineTo(px(ax0, d), py(jy1, d))
+                path.lineTo(px(-W, d), py(jy1, d))
+            }
+        }
+        path.close()
+        stroke.color = if (good) 0xFF38FF9A.toInt() else 0xFFFFD23F.toInt()
+        stroke.alpha = if (good) 110 else 90
+        stroke.strokeWidth = lw * 2.4f
+        c.drawPath(path, stroke)
+        stroke.alpha = 255
+        stroke.strokeWidth = lw
+        c.drawPath(path, stroke)
+    }
+
     private fun drawTile(c: Canvas, x0: Float, x1: Float, y0: Float, y1: Float, d: Float, hit: Boolean, good: Boolean) {
         var x = px(x0, d)
         var y = py(y0, d)
@@ -1765,7 +1810,7 @@ class GameView(context: Context) : View(context) {
                 }
                 fill.alpha = 255
             }
-        } else {
+        } else if (g2 == null) {
             val frame = if (good) 0xFF38FF9A.toInt() else 0xFFFFD23F.toInt()
             stroke.color = frame
             stroke.alpha = if (good) 110 else 90
@@ -1776,17 +1821,9 @@ class GameView(context: Context) : View(context) {
             c.drawRect(gx0, gy0, gx1, gy1, stroke)
         }
 
-        // dual wall: dusre (floor) gap ka frame
+        // dual wall: dono gaps ka ek hi (union) outline - koi extra line nahi
         if (g2 != null) {
-            val ax0 = px(g2[0], d); val ay0 = py(g2[2], d)
-            val ax1 = px(g2[1], d); val ay1 = py(g2[3], d)
-            stroke.color = if (good) 0xFF38FF9A.toInt() else 0xFFFFD23F.toInt()
-            stroke.alpha = if (good) 110 else 90
-            stroke.strokeWidth = lw * 2.4f
-            c.drawRect(ax0, ay0, ax1, ay1, stroke)
-            stroke.alpha = 255
-            stroke.strokeWidth = lw
-            c.drawRect(ax0, ay0, ax1, ay1, stroke)
+            drawDualOutline(c, w, d, good, lw)
         }
 
         // outer frame
@@ -1805,14 +1842,7 @@ class GameView(context: Context) : View(context) {
             val rad = 0.24f * pz(d)
             if (rad > 6f * dp) {
                 val pulse = 1f + 0.08f * sin(now / 140.0).toFloat()
-                fill.color = PWR_COLORS[w.power]
-                c.drawCircle(sx, sy, rad * pulse, fill)
-                fill.color = 0x33000000
-                c.drawCircle(sx, sy, rad * 0.78f * pulse, fill)
-                txt.textAlign = Paint.Align.CENTER
-                txt.textSize = rad * 0.85f
-                txt.color = Color.WHITE
-                c.drawText(PWR_SHORT[w.power], sx, sy + rad * 0.3f, txt)
+                drawIcon(c, powerIconName(w.power), sx, sy, rad * 2.4f * pulse)
             }
         }
 }
@@ -1832,12 +1862,8 @@ class GameView(context: Context) : View(context) {
 
         // pause button (top-left corner)
         if (phase == PHASE_PLAY) {
-            pauseBtn.set(12f * dp, 10f * dp, 58f * dp, 56f * dp)
-            fill.color = 0x22FFFFFF
-            c.drawRoundRect(pauseBtn, 12f * dp, 12f * dp, fill)
-            fill.color = 0xFFE6FFF4.toInt()
-            c.drawRect(pauseBtn.centerX() - 8f * dp, pauseBtn.centerY() - 9f * dp, pauseBtn.centerX() - 3f * dp, pauseBtn.centerY() + 9f * dp, fill)
-            c.drawRect(pauseBtn.centerX() + 3f * dp, pauseBtn.centerY() - 9f * dp, pauseBtn.centerX() + 8f * dp, pauseBtn.centerY() + 9f * dp, fill)
+            pauseBtn.set(12f * dp, 10f * dp, 62f * dp, 60f * dp)
+            drawIcon(c, "icons/pause.gif", pauseBtn.centerX(), pauseBtn.centerY(), 52f * dp)
         }
 
         // title chip (centre): LEVEL n or LIMITLESS
@@ -1990,12 +2016,7 @@ class GameView(context: Context) : View(context) {
             if (!blink) {
                 val py = youY + 92f * dp
                 val col = PWR_COLORS[power]
-                fill.color = col
-                c.drawCircle(cx - 40f * dp, py, 15f * dp, fill)
-                txt.textAlign = Paint.Align.CENTER
-                txt.textSize = 14f * sp
-                txt.color = 0xFF0E1630.toInt()
-                c.drawText(PWR_SHORT[power], cx - 40f * dp, py + 5f * sp, txt)
+                drawIcon(c, powerIconName(power), cx - 44f * dp, py, 42f * dp)
                 label(c, PWR_NAMES[power], cx + 4f * dp, py - 2f * dp, 14f, col)
                 label(c, ceil(powerTimeLeft).toInt().toString() + "s", cx + 4f * dp, py + 16f * dp, 13f, col)
             }
@@ -2078,6 +2099,8 @@ class GameView(context: Context) : View(context) {
     private val dataBtn = RectF()
     private val exportBtn = RectF()
     private val saveBtn = RectF()
+    private val shareBtn = RectF()
+    private var shareOpen = false
     private val soonCard = RectF()
     private val nextBtn = RectF()
     private val levelsBtn = RectF()
@@ -2107,6 +2130,7 @@ class GameView(context: Context) : View(context) {
 
     private fun setPhase(p: Int) {
         val old = phase
+        if (p != PHASE_OVER) shareOpen = false
         phase = p
         fadeIn = 1f
         screenAnim = 0f
@@ -2114,13 +2138,19 @@ class GameView(context: Context) : View(context) {
         // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
         if (p == PHASE_PAUSE) sfx.pausePower()
         else if (old == PHASE_PAUSE) sfx.resumePower()
+        // music: menu screens -> calm loop, gameplay -> game loop
+        if (p == PHASE_HOME || p == PHASE_MODE || p == PHASE_LEVELS || p == PHASE_HOWTO || p == PHASE_SETTINGS || p == PHASE_SOON) {
+            sfx.startMusic(0)
+        } else if (p == PHASE_CALIB || p == PHASE_COUNT || p == PHASE_PLAY || p == PHASE_OVER) {
+            sfx.startMusic(1)
+        }
     }
 
     private fun toggleSound() {
         soundOn = !soundOn
         sfx.enabled = soundOn
         prefs.edit().putBoolean("sound", soundOn).apply()
-        if (!soundOn) sfx.stopMusic() else sfx.startMusic()
+        if (!soundOn) sfx.stopMusic() else sfx.startMusic(sfx.musicKind)
     }
 
     private fun startRun() {
@@ -2146,13 +2176,8 @@ class GameView(context: Context) : View(context) {
         c.drawRect(0f, 0f, cw, chh, fill)
 
         // top-right: settings
-        settingsBtn.set(cw - 64f * dp, 16f * dp, cw - 16f * dp, 64f * dp)
-        fill.color = 0xFF1B2850.toInt()
-        c.drawRoundRect(settingsBtn, 14f * dp, 14f * dp, fill)
-        txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 22f * sp
-        txt.color = 0xFFE6FFF4.toInt()
-        c.drawText("\u2699", settingsBtn.centerX(), settingsBtn.centerY() + 8f * sp, txt)
+        settingsBtn.set(cw - 68f * dp, 14f * dp, cw - 14f * dp, 68f * dp)
+        drawIcon(c, "icons/settings.gif", settingsBtn.centerX(), settingsBtn.centerY(), 54f * dp)
 
         // title
         txt.textSize = 30f * sp
@@ -2193,9 +2218,10 @@ class GameView(context: Context) : View(context) {
         c.drawRoundRect(rect, 18f * dp, 18f * dp, fill)
         fill.color = 0xFFFFD23F.toInt()
         c.drawRoundRect(playBtn, 18f * dp, 18f * dp, fill)
+        drawIcon(c, "icons/play.gif", cx - 72f * dp, playBtn.centerY(), 46f * dp)
         txt.textSize = 26f * sp
         txt.color = 0xFF0E1630.toInt()
-        c.drawText("PLAY", cx, playBtn.centerY() + 9f * sp, txt)
+        c.drawText("PLAY", cx + 18f * dp, playBtn.centerY() + 9f * sp, txt)
 
         // two buttons: LEVELS | HOW TO
         val gap = 12f * dp
@@ -2208,10 +2234,12 @@ class GameView(context: Context) : View(context) {
         fill.color = 0xFF1B2850.toInt()
         c.drawRoundRect(levelsHomeBtn, 14f * dp, 14f * dp, fill)
         c.drawRoundRect(howBtn, 14f * dp, 14f * dp, fill)
+        drawIcon(c, "icons/levels.gif", levelsHomeBtn.centerX() - 34f * dp, levelsHomeBtn.centerY(), 34f * dp)
+        drawIcon(c, "icons/help.gif", howBtn.centerX() - 34f * dp, howBtn.centerY(), 34f * dp)
         txt.textSize = 14f * sp
         txt.color = Color.WHITE
-        c.drawText("LEVELS", levelsHomeBtn.centerX(), levelsHomeBtn.centerY() + 5f * sp, txt)
-        c.drawText("HOW TO", howBtn.centerX(), howBtn.centerY() + 5f * sp, txt)
+        c.drawText("LEVELS", levelsHomeBtn.centerX() + 14f * dp, levelsHomeBtn.centerY() + 5f * sp, txt)
+        c.drawText("HOW TO", howBtn.centerX() + 14f * dp, howBtn.centerY() + 5f * sp, txt)
 
         // footer
         txt.textSize = 11f * sp
@@ -2422,6 +2450,7 @@ class GameView(context: Context) : View(context) {
         txt.textSize = 21f * sp
         txt.color = if (waitLeft > 0) 0x99FFFFFF.toInt() else 0xFF04211C.toInt()
         c.drawText(if (waitLeft > 0) "CONTINUE  $waitLeft" else "CONTINUE", cx, resumeBtn.centerY() + 8f * sp, txt)
+        drawIcon(c, "icons/play.gif", resumeBtn.left + 40f * dp, resumeBtn.centerY(), 32f * dp)
         by += 66f * dp
 
         recalBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 50f * dp)
@@ -2430,6 +2459,7 @@ class GameView(context: Context) : View(context) {
         txt.textSize = 18f * sp
         txt.color = Color.WHITE
         c.drawText("RECALIBRATE", cx, recalBtn.centerY() + 6f * sp, txt)
+        drawIcon(c, "icons/settings.gif", recalBtn.left + 40f * dp, recalBtn.centerY(), 30f * dp)
         by += 60f * dp
 
         if (endless) {
@@ -2439,6 +2469,7 @@ class GameView(context: Context) : View(context) {
             txt.textSize = 18f * sp
             txt.color = 0xFFFF7A95.toInt()
             c.drawText("END RUN", cx, endRunBtn.centerY() + 6f * sp, txt)
+            drawIcon(c, "icons/back.gif", endRunBtn.left + 40f * dp, endRunBtn.centerY(), 30f * dp)
             by += 60f * dp
         } else {
             restartBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 50f * dp)
@@ -2447,6 +2478,7 @@ class GameView(context: Context) : View(context) {
             txt.textSize = 18f * sp
             txt.color = Color.WHITE
             c.drawText("RESTART", cx, restartBtn.centerY() + 6f * sp, txt)
+            drawIcon(c, "icons/restart.gif", restartBtn.left + 40f * dp, restartBtn.centerY(), 30f * dp)
             by += 60f * dp
         }
 
@@ -2456,6 +2488,7 @@ class GameView(context: Context) : View(context) {
         txt.textSize = 18f * sp
         txt.color = Color.WHITE
         c.drawText("HOME", cx, homeBtn.centerY() + 6f * sp, txt)
+        drawIcon(c, "icons/home.gif", homeBtn.left + 40f * dp, homeBtn.centerY(), 30f * dp)
     }
 
     private fun drawReady(c: Canvas) {
@@ -2556,6 +2589,25 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawOver(c: Canvas) {
+        if (shareOpen) {
+            drawShareCard(c)
+            val bw = cw * 0.6f
+            saveBtn.set(cx - bw / 2f, chh * 0.79f, cx + bw / 2f, chh * 0.79f + 54f * dp)
+            fill.color = 0xFF0E1630.toInt()
+            c.drawRoundRect(saveBtn, 16f * dp, 16f * dp, fill)
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 18f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText("SAVE", cx, saveBtn.centerY() + 6f * sp, txt)
+            drawTopBack(c, backBtn)
+            if (now < saveMsgUntil) {
+                txt.textSize = 14f * sp
+                txt.color = 0xFF0E1630.toInt()
+                c.drawText(saveMsg, cx, chh * 0.985f, txt)
+            }
+            return
+        }
+
         fill.color = 0xCC010805.toInt()
         c.drawRect(0f, 0f, cw, chh, fill)
 
@@ -2599,113 +2651,136 @@ class GameView(context: Context) : View(context) {
             return
         }
 
+        // ---- level result screen (Won / Lost) ----
+        val cy2 = 0xFF3DD6F5.toInt()
+        val yel = 0xFFFFD34D.toInt()
+        val pink = 0xFFFF4F7B.toInt()
+        val cardBg = 0xFF1E2A55.toInt()
+        val labelCol = 0xFF9AA6D0.toInt()
+
+        fill.color = 0xFF141B3C.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 18f * sp
+        txt.color = cy2
+        c.drawText("LEVEL ${levelIndex + 1}", cx, chh * 0.095f, txt)
+
+        txt.textSize = 44f * sp
+        txt.color = if (levelWon) yel else pink
+        c.drawText(if (levelWon) "CLEARED!" else "CRASHED!", cx, chh * 0.16f, txt)
+
+        val stars = when {
+            hits == 0 -> 3
+            hits <= max(1, maxHits / 2) -> 2
+            else -> 1
+        }
         if (levelWon) {
-            // winning board: panel + trophy + stars
-            val wbTop = chh * 0.08f
-            val wbH = 150f * dp
-            rect.set(cx - 150f * dp, wbTop, cx + 150f * dp, wbTop + wbH)
-            fill.color = 0x1A5EEAD4
-            c.drawRoundRect(rect, 22f * dp, 22f * dp, fill)
-            stroke.color = 0xFF5EEAD4.toInt()
-            stroke.strokeWidth = 2f * dp
-            c.drawRoundRect(rect, 22f * dp, 22f * dp, stroke)
-
-            drawTrophy(c, cx, wbTop + 44f * dp, 26f * dp, 0xFFFFD23F.toInt())
-            txt.textSize = 26f * sp
-            txt.color = 0xFF5EEAD4.toInt()
-            c.drawText("LEVEL ${levelIndex + 1} CLEARED!", cx, wbTop + 108f * dp, txt)
-
-            val stars = when {
-                hits == 0 -> 3
-                maxHits == 0 -> if (hits <= 2) 3 else 2
-                hits <= maxHits / 2 -> 2
-                else -> 1
-            }
             for (k in 0 until 3) {
-                val sx = cx + (k - 1) * 34f * dp
-                drawStar(c, sx, wbTop + 132f * dp, 12f * dp, 0xFFFFD23F.toInt(), k < stars)
+                val sx = cx + (k - 1) * 66f * dp
+                drawStar(c, sx, chh * 0.275f, 24f * dp, if (k < stars) yel else 0x33FFFFFF, k < stars)
             }
         } else {
-            txt.textSize = 34f * sp
-            txt.color = 0xFFFF4D7D.toInt()
-            c.drawText("LEVEL ${levelIndex + 1} FAILED", cx, chh * 0.14f, txt)
-            txt.textSize = 14f * sp
-            txt.color = 0xFFB8D6C8.toInt()
-            c.drawText("hits limit: $maxHits", cx, chh * 0.14f + 28f * sp, txt)
+            val pctDone = if (totalWalls > 0) dodged * 100 / totalWalls else 0
+            txt.textSize = 17f * sp
+            txt.color = Color.WHITE
+            c.drawText("You made it $pctDone% of the way", cx, chh * 0.235f, txt)
+
+            val bw2 = cw * 0.80f
+            val bx = cx - bw2 / 2f
+            val byy = chh * 0.285f
+            fill.color = cardBg
+            rect.set(bx, byy, bx + bw2, byy + 14f * dp)
+            c.drawRoundRect(rect, 7f * dp, 7f * dp, fill)
+            fill.color = pink
+            rect.set(bx, byy, bx + bw2 * (pctDone / 100f), byy + 14f * dp)
+            c.drawRoundRect(rect, 7f * dp, 7f * dp, fill)
         }
 
-        // passed / target
-        val topY = if (levelWon) chh * 0.08f + 150f * dp + 44f * dp else chh * 0.22f
-        txt.textSize = 13f * sp
-        txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("PASSED / TARGET", cx, topY, txt)
-        txt.textSize = 46f * sp
-        txt.color = 0xFFFFD23F.toInt()
-        c.drawText("$dodged / $totalWalls", cx, topY + 44f * sp, txt)
+        // stats card
+        val cardTop = chh * 0.345f
+        val cardH = chh * 0.27f
+        rect.set(cw * 0.06f, cardTop, cw * 0.94f, cardTop + cardH)
+        fill.color = cardBg
+        c.drawRoundRect(rect, 26f * dp, 26f * dp, fill)
 
-        // your score
-        txt.textSize = 13f * sp
-        txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("YOUR SCORE", cx, topY + 84f * dp, txt)
-        txt.textSize = 52f * sp
-        txt.color = 0xFF5EEAD4.toInt()
-        c.drawText(score.toString(), cx, topY + 132f * dp, txt)
-
-        // stats line: accuracy, best streak, most missed
-        val acc = if (dodged + hits > 0) (dodged * 100f / (dodged + hits)).toInt() else 100
-        txt.textSize = 13f * sp
-        txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("accuracy $acc%   -   best streak $bestStreak", cx, topY + 168f * dp, txt)
-
-        val worst = maxOf(hitsLeft, hitsRight, hitsCenter, hitsJump)
-        if (worst > 0) {
-            val where2 = when (worst) {
-                hitsLeft -> "LEFT"
-                hitsRight -> "RIGHT"
-                hitsJump -> "JUMP"
-                else -> "CENTER"
-            }
-            c.drawText("most missed: $where2 ($worst)", cx, topY + 188f * dp, txt)
-        }
-
-        if (newBest && levelWon) {
+        val rows = arrayOf(
+            "SCORE" to score.toString(),
+            "WALLS" to "$dodged / $totalWalls",
+            "HITS" to hits.toString(),
+            "BEST STREAK" to bestStreak.toString()
+        )
+        for (i in rows.indices) {
+            val ry = cardTop + cardH * (i + 0.5f) / 4f + 6f * dp
+            txt.textAlign = Paint.Align.LEFT
             txt.textSize = 15f * sp
-            txt.color = 0xFFFFD23F.toInt()
-            c.drawText("NEW BEST!", cx, topY + 212f * dp, txt)
+            txt.color = labelCol
+            c.drawText(rows[i].first, cw * 0.06f + 26f * dp, ry, txt)
+            txt.textAlign = Paint.Align.RIGHT
+            txt.textSize = 19f * sp
+            txt.color = Color.WHITE
+            c.drawText(rows[i].second, cw * 0.94f - 26f * dp, ry, txt)
         }
 
-        // buttons
-        val bw = 230f * dp
-        var by = chh * 0.72f
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 15f * sp
+        if (levelWon) {
+            if (newBest) {
+                txt.color = yel
+                c.drawText("NEW BEST!", cx, chh * 0.655f, txt)
+            }
+        } else {
+            txt.color = pink
+            c.drawText("So close! " + max(0, totalWalls - dodged) + " walls to go", cx, chh * 0.655f, txt)
+        }
 
+        // big button
+        val bw = cw * 0.74f
+        val bh = 62f * dp
+        val bigY = chh * 0.70f
         if (levelWon && levelIndex < LEVEL_COUNT - 1) {
-            nextBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 56f * dp)
-            fill.color = 0xFF5EEAD4.toInt()
-            c.drawRoundRect(nextBtn, 16f * dp, 16f * dp, fill)
-            txt.textSize = 21f * sp
-            txt.color = 0xFF04211C.toInt()
-            c.drawText("NEXT LEVEL  \u2192", cx, nextBtn.centerY() + 8f * sp, txt)
-            by += 68f * dp
+            nextBtn.set(cx - bw / 2f, bigY, cx + bw / 2f, bigY + bh)
+            fill.color = 0xFFB8860B.toInt()
+            rect.set(nextBtn.left, nextBtn.top + 5f * dp, nextBtn.right, nextBtn.bottom + 5f * dp)
+            c.drawRoundRect(rect, 18f * dp, 18f * dp, fill)
+            fill.color = yel
+            c.drawRoundRect(nextBtn, 18f * dp, 18f * dp, fill)
+            txt.textSize = 22f * sp
+            txt.color = 0xFF141B3C.toInt()
+            c.drawText("NEXT LEVEL", cx + 16f * dp, nextBtn.centerY() + 8f * sp, txt)
+            drawIcon(c, "icons/play.gif", cx - 82f * dp, nextBtn.centerY(), 44f * dp)
+        } else {
+            againBtn.set(cx - bw / 2f, bigY, cx + bw / 2f, bigY + bh)
+            val col = if (levelWon) yel else pink
+            fill.color = if (levelWon) 0xFFB8860B.toInt() else 0xFFC0264E.toInt()
+            rect.set(againBtn.left, againBtn.top + 5f * dp, againBtn.right, againBtn.bottom + 5f * dp)
+            c.drawRoundRect(rect, 18f * dp, 18f * dp, fill)
+            fill.color = col
+            c.drawRoundRect(againBtn, 18f * dp, 18f * dp, fill)
+            txt.textSize = 22f * sp
+            txt.color = if (levelWon) 0xFF141B3C.toInt() else Color.WHITE
+            c.drawText(if (levelWon) "REPLAY" else "TRY AGAIN", cx, againBtn.centerY() + 8f * sp, txt)
         }
 
-        againBtn.set(cx - bw / 2f, by, cx + bw / 2f, by + 54f * dp)
-        fill.color = if (levelWon) 0x22FFFFFF else 0xFF5EEAD4.toInt()
-        c.drawRoundRect(againBtn, 16f * dp, 16f * dp, fill)
-        txt.textSize = 20f * sp
-        txt.color = if (levelWon) Color.WHITE else 0xFF04211C.toInt()
-        c.drawText(if (levelWon) "REPLAY" else "RETRY", cx, againBtn.centerY() + 7f * sp, txt)
-        by += 64f * dp
+        // small row: HOME | REPLAY/LEVELS | SHARE
+        val smallY = chh * 0.80f
+        val gapS = 10f * dp
+        val sw = (bw - gapS * 2) / 3f
+        val sh = 46f * dp
+        homeBtn.set(cx - bw / 2f, smallY, cx - bw / 2f + sw, smallY + sh)
+        levelsBtn.set(cx - sw / 2f, smallY, cx + sw / 2f, smallY + sh)
+        shareBtn.set(cx + bw / 2f - sw, smallY, cx + bw / 2f, smallY + sh)
 
-        val half = 110f * dp
-        levelsBtn.set(cx - half - 6f * dp, by, cx - 6f * dp, by + 48f * dp)
-        homeBtn.set(cx + 6f * dp, by, cx + half + 6f * dp, by + 48f * dp)
-        fill.color = 0x22FFFFFF
-        c.drawRoundRect(levelsBtn, 14f * dp, 14f * dp, fill)
+        fill.color = cardBg
         c.drawRoundRect(homeBtn, 14f * dp, 14f * dp, fill)
-        txt.textSize = 16f * sp
+        c.drawRoundRect(levelsBtn, 14f * dp, 14f * dp, fill)
+        c.drawRoundRect(shareBtn, 14f * dp, 14f * dp, fill)
+
+        txt.textSize = 14f * sp
         txt.color = Color.WHITE
-        c.drawText("BACK", levelsBtn.centerX(), levelsBtn.centerY() + 6f * sp, txt)
-        c.drawText("HOME", homeBtn.centerX(), homeBtn.centerY() + 6f * sp, txt)
+        c.drawText("HOME", homeBtn.centerX(), homeBtn.centerY() + 5f * sp, txt)
+        c.drawText(if (levelWon) "REPLAY" else "LEVELS", levelsBtn.centerX(), levelsBtn.centerY() + 5f * sp, txt)
+        c.drawText("SHARE", shareBtn.centerX(), shareBtn.centerY() + 5f * sp, txt)
     }
 
     // ---- mode select (Levels / Limitless) ---------------------------------
@@ -2730,16 +2805,7 @@ class GameView(context: Context) : View(context) {
         stroke.strokeWidth = 2f * dp
         c.drawRoundRect(levelsCard, 22f * dp, 22f * dp, stroke)
 
-        // grid icon (3 x 3 squares)
-        val ic = 12f * dp
-        val ig = 4f * dp
-        val gx0 = cx - (ic * 3 + ig * 2) / 2f
-        val gy0 = y1 + 26f * dp
-        for (r in 0..2) for (col in 0..2) {
-            rect.set(gx0 + col * (ic + ig), gy0 + r * (ic + ig), gx0 + col * (ic + ig) + ic, gy0 + r * (ic + ig) + ic)
-            fill.color = if (r == 1 && col == 1) 0xFF5EEAD4.toInt() else 0x335EEAD4
-            c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
-        }
+        drawIcon(c, "icons/levels.gif", cx, y1 + 44f * dp, 56f * dp)
 
         txt.textSize = 36f * sp
         txt.color = 0xFF5EEAD4.toInt()
@@ -2760,11 +2826,7 @@ class GameView(context: Context) : View(context) {
         stroke.strokeWidth = 2f * dp
         c.drawRoundRect(soonCard, 22f * dp, 22f * dp, stroke)
 
-        // infinity icon (two loops)
-        stroke.color = 0xFFFFD23F.toInt()
-        stroke.strokeWidth = 4f * dp
-        c.drawCircle(cx - 13f * dp, y2 + 46f * dp, 15f * dp, stroke)
-        c.drawCircle(cx + 13f * dp, y2 + 46f * dp, 15f * dp, stroke)
+        drawIcon(c, "icons/play.gif", cx, y2 + 44f * dp, 56f * dp)
 
         txt.textSize = 34f * sp
         txt.color = 0xFFFFD23F.toInt()
@@ -2805,7 +2867,43 @@ class GameView(context: Context) : View(context) {
     }
 
     // top-left back button (rounded square with a "<" arrow)
+    private val iconCache = HashMap<String, Drawable>()
+
+    private fun icon(name: String): Drawable? {
+        iconCache[name]?.let { return it }
+        return try {
+            val src = ImageDecoder.createSource(context.assets, "ui/$name")
+            val d = ImageDecoder.decodeDrawable(src)
+            if (d is AnimatedImageDrawable) {
+                d.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                d.start()
+            }
+            iconCache[name] = d
+            d
+        } catch (e: Exception) { null }
+    }
+
+    private fun powerIconName(kind: Int): String = when (kind) {
+        PWR_SHIELD -> "powers/shield.webp"
+        PWR_SCORE2 -> "powers/score_2x.webp"
+        PWR_SLOW -> "powers/slow_motion.webp"
+        PWR_AUTO -> "powers/auto_dodge.webp"
+        else -> "powers/rush.webp"
+    }
+
+    private fun drawIcon(c: Canvas, name: String, cx0: Float, cy0: Float, size: Float) {
+        val d = icon(name) ?: return
+        val half = size / 2f
+        d.setBounds((cx0 - half).toInt(), (cy0 - half).toInt(), (cx0 + half).toInt(), (cy0 + half).toInt())
+        d.draw(c)
+    }
+
     private fun drawTopBack(c: Canvas, r: RectF) {
+        r.set(12f * dp, 12f * dp, 68f * dp, 68f * dp)
+        drawIcon(c, "icons/back.gif", r.centerX(), r.centerY(), 56f * dp)
+    }
+
+    private fun drawTopBackOld(c: Canvas, r: RectF) {
         r.set(16f * dp, 16f * dp, 64f * dp, 64f * dp)
         fill.color = 0x22FFFFFF
         c.drawRoundRect(r, 14f * dp, 14f * dp, fill)
@@ -2865,28 +2963,23 @@ class GameView(context: Context) : View(context) {
             val r = levelCellRect(slot)
             val done = prefs.getBoolean("lvl_done_" + i, false)
             val isCur = i == cur
+            val stars = prefs.getInt("lvl_stars_" + i, 0)
 
-            fill.color = if (isCur) 0xFFFFD23F.toInt() else 0xFF1B2850.toInt()
-            c.drawRoundRect(r, 16f * dp, 16f * dp, fill)
+            val iconName = when {
+                isCur -> "levels/current.webp"
+                done -> "levels/done_" + stars.coerceIn(0, 3) + "star.png"
+                (i + 1) % 10 == 0 -> "levels/boss.png"
+                else -> "levels/done_0star.png"
+            }
+            drawIcon(c, iconName, r.centerX(), r.centerY(), min(r.width(), r.height()) * 0.98f)
 
             txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 24f * sp
+            txt.color = if (isCur) 0xFF141B3C.toInt() else Color.WHITE
+            c.drawText((i + 1).toString(), r.centerX(), r.centerY() - 4f * dp, txt)
             if (isCur) {
-                txt.textSize = 26f * sp
-                txt.color = 0xFF0E1630.toInt()
-                c.drawText((i + 1).toString(), r.centerX(), r.centerY() - 2f * dp, txt)
-                txt.textSize = 13f * sp
-                c.drawText("PLAY", r.centerX(), r.centerY() + 20f * dp, txt)
-            } else {
-                txt.textSize = 26f * sp
-                txt.color = if (done) Color.WHITE else 0xFFC4CFEA.toInt()
-                c.drawText((i + 1).toString(), r.centerX(), r.centerY() - 8f * dp, txt)
-                if (done) {
-                    drawStars(c, r.centerX(), r.centerY() + 22f * dp, 6.5f * dp, prefs.getInt("lvl_stars_" + i, 0))
-                } else {
-                    txt.textSize = 11f * sp
-                    txt.color = 0xFF7A86A8.toInt()
-                    c.drawText(LEVELS[i].walls.toString() + " walls", r.centerX(), r.centerY() + 18f * dp, txt)
-                }
+                txt.textSize = 11f * sp
+                c.drawText("PLAY", r.centerX(), r.centerY() + 14f * dp, txt)
             }
         }
 
@@ -3056,6 +3149,11 @@ class GameView(context: Context) : View(context) {
                     if (homeBtn.contains(x, y)) { sfx.tick(); sfx.resumeMusic(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_OVER -> {
+                    if (shareOpen) {
+                        if (saveBtn.contains(x, y)) { sfx.tick(); saveShareCard(); return true }
+                        if (backBtn.contains(x, y)) { sfx.tick(); shareOpen = false; return true }
+                        return true
+                    }
                     if (endless) {
                         if (photoBox.contains(x, y)) { sfx.tick(); onPickPhoto?.invoke(); return true }
                         if (saveBtn.contains(x, y)) { sfx.tick(); saveShareCard(); return true }
@@ -3067,7 +3165,12 @@ class GameView(context: Context) : View(context) {
                         sfx.tick(); startLevel(levelIndex + 1); return true
                     }
                     if (againBtn.contains(x, y)) { sfx.tick(); startLevel(levelIndex); return true }
-                    if (levelsBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_LEVELS); return true }
+                    if (levelsBtn.contains(x, y)) {
+                        sfx.tick()
+                        if (levelWon) startLevel(levelIndex) else setPhase(PHASE_LEVELS)
+                        return true
+                    }
+                    if (shareBtn.contains(x, y)) { sfx.tick(); shareOpen = true; return true }
                     if (homeBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
             }
