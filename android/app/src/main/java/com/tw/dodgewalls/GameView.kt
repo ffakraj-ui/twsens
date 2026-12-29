@@ -1303,6 +1303,29 @@ class GameView(context: Context) : View(context) {
             }
             powerSpeedMul += (targetMul - powerSpeedMul) * min(1f, dt * 2.5f)
         }
+        // auto play (AUTO DODGE / RUSH): camera se zyada priority.
+        // Judge se PEHLE chalta hai, warna readHead ki camera value judge ho jati hai.
+        if (endless && (power == PWR_AUTO || power == PWR_RUSH)) {
+            var nw: Wall? = null
+            for (w in walls) if (!w.resolved) { nw = w; break }
+            if (nw != null) {
+                val g = if (nw.gap == GAP_DUAL) nw.altGap else nw.gap
+                when (g) {
+                    GAP_LEFT -> {
+                        val sg = if (isReverse(nw.index)) 1 else -1
+                        lean = sg
+                        sideways = sg * leanTh() * 2f
+                    }
+                    GAP_RIGHT -> {
+                        val sg = if (isReverse(nw.index)) -1 else 1
+                        lean = sg
+                        sideways = sg * leanTh() * 2f
+                    }
+                    GAP_CENTER -> { lean = 0; sideways = 0f }
+                    GAP_JUMP -> { up = true; upAt = now }
+                }
+            }
+        }
         // naya challenge aane wala ho to us doori me speed slow
         var slow = 1f
         for (w in walls) {
@@ -1350,24 +1373,6 @@ class GameView(context: Context) : View(context) {
         var nearest: Wall? = null
         for (w in walls) if (!w.resolved) { nearest = w; break }
         nearestWall = nearest
-        // auto dodge: camera se zyada priority - sahi gap ke hisaab se lean / jump khud karta hai
-        if (endless && (power == PWR_AUTO || power == PWR_RUSH) && nearest != null) {
-            val g = if (nearest.gap == GAP_DUAL) nearest.altGap else nearest.gap
-            when (g) {
-                GAP_LEFT -> {
-                    val sg = if (isReverse(nearest.index)) 1 else -1
-                    lean = sg
-                    sideways = sg * leanTh() * 2f
-                }
-                GAP_RIGHT -> {
-                    val sg = if (isReverse(nearest.index)) -1 else 1
-                    lean = sg
-                    sideways = sg * leanTh() * 2f
-                }
-                GAP_CENTER -> { lean = 0; sideways = 0f }
-                GAP_JUMP -> { up = true; upAt = now }
-            }
-        }
         if (nearest != null && nearest !== trackedWall) {
             trackedWall = nearest
             hintAt = now
