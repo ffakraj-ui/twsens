@@ -364,12 +364,13 @@ class GameView(context: Context) : View(context) {
     private var powerTimeLeft = 0.0
     private var powerWallsLeft = 0
     private var powerNextAt = 30
-    private var powerMeter = 0f            // 0..1 - 100 clean walls = full (shield: 50)
-    private fun meterStep(): Float = if (powerChoice == PWR_SHIELD) 1f / 50f else 1f / 100f
+    private var powerMeter = 0f            // 0..1 - 50 clean walls = full charge
+    private fun meterStep(): Float = 1f / 50f        // 50 clean walls = full charge
     private var powerChoice = PWR_AUTO     // home -> POWERS screen
     private var lastTapAt = 0.0
     private var slowAfterUntil = 0.0
     private var shieldLeft = 0
+    private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
 
     // ---- view size / projection --------------------------------------------
@@ -520,8 +521,8 @@ class GameView(context: Context) : View(context) {
     private fun speedNow(): Float {
         if (endless) {
             // 1000 walls tak dheere-dheere +15% (challenge walls ki apni speed alag hai)
-            val ramp = min(1f, dodged / 1000f)
-            return SPEED_BASE * 1.05f * (1f + 0.15f * ramp)
+            val ramp = min(1f, dodged / 2500f)
+            return SPEED_BASE * 1.05f * (1f + 0.20f * ramp)
         }
         val step = max(1f, totalWalls * 0.05f)
         val steps = (dodged / step).toInt()
@@ -580,7 +581,7 @@ class GameView(context: Context) : View(context) {
         powerWallsLeft = 0
         powerTimeLeft = 0.0
         when (kind) {
-            PWR_SHIELD -> { powerTimeLeft = 30.0; shieldLeft = 2 }
+            PWR_SHIELD -> { powerTimeLeft = 30.0; shieldLeft = 1 }
             PWR_SCORE2 -> powerTimeLeft = 15.0
             PWR_SLOW -> powerTimeLeft = 15.0
             PWR_AUTO -> powerTimeLeft = 35.0      // sound jitna lamba hai utna hi
@@ -597,7 +598,7 @@ class GameView(context: Context) : View(context) {
         power = -1
         powerTimeLeft = 0.0
         powerWallsLeft = 0
-        slowAfterUntil = now + 15000.0       // khatam hote hi 15 s tak dheere-dheere normal
+        slowAfterUntil = now + 4000.0        // khatam hote hi 4 s tak dheere-dheere normal
         sfx.stopPower()
         // agla power-up kam se kam 85 walls baad, zyada se zyada 300 ke andar
         powerNextAt = dodged + 85 + Random.nextInt(0, 140)
@@ -617,6 +618,7 @@ class GameView(context: Context) : View(context) {
         powerWallsLeft = 0
         powerSpeedMul = 1f
         powerMeter = 0f
+        hitTimes.clear()
         slowAfterUntil = 0.0
         lastTapAt = 0.0
         powerNextAt = 18 + Random.nextInt(0, 20)
@@ -861,7 +863,10 @@ class GameView(context: Context) : View(context) {
             hits++
             streak = 0
             if (endless) {
-                powerMeter = 0f
+                // 10 second ke andar 2 hit -> jitna charge hua hai khatam (full ho to nahi)
+                hitTimes.add(now)
+                while (hitTimes.isNotEmpty() && now - hitTimes[0] > 10000.0) hitTimes.removeAt(0)
+                if (hitTimes.size >= 2 && powerMeter < 1f) powerMeter = 0f
                 hearts--
                 if (hearts <= 0) { finishEndless(); return }
             }
@@ -1142,8 +1147,8 @@ class GameView(context: Context) : View(context) {
                 power == PWR_SLOW -> 0.55f
                 power == PWR_RUSH -> 3.2f
                 now < slowAfterUntil -> {
-                    // power khatam hone ke baad dheere-dheere normal speed (15 s tak)
-                    val left = ((slowAfterUntil - now) / 15000.0).toFloat().coerceIn(0f, 1f)
+                    // power khatam hone ke baad dheere-dheere normal speed (4 s tak)
+                    val left = ((slowAfterUntil - now) / 4000.0).toFloat().coerceIn(0f, 1f)
                     0.80f + 0.20f * (1f - left)
                 }
                 else -> 1f
@@ -2265,7 +2270,7 @@ class GameView(context: Context) : View(context) {
             }
         }
 
-        // endless: chhota liquid power meter (100 clean walls = full -> double tap)
+        // endless: chhota liquid power meter (50 clean walls = full -> double tap)
         if (!cleanCapture && endless && phase == PHASE_PLAY && power < 0) {
             val mx = 16f * dp
             val mw = 22f * dp
@@ -2557,7 +2562,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private val POWER_DESCS = arrayOf(
-        "blocks 2 hits (50 walls)",
+        "blocks one hit",
         "double score for 15s",
         "slow motion for 15s",
         "auto plays the right gap",
@@ -2607,7 +2612,7 @@ class GameView(context: Context) : View(context) {
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 12f * sp
         txt.color = 0xFF7FA596.toInt()
-        c.drawText("in ENDLESS: 100 clean walls -> meter full -> double tap", cx, y + 14f * dp, txt)
+        c.drawText("in ENDLESS: 50 clean walls -> meter full -> double tap", cx, y + 14f * dp, txt)
 
         drawTopBack(c, backBtn)
     }
