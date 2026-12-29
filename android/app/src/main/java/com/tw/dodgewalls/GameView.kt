@@ -84,6 +84,7 @@ class GameView(context: Context) : View(context) {
     private val PHASE_SPLASH = 11
     private val PHASE_VIDEO = 12
     private val PHASE_POWERS = 13
+    private val PHASE_SCAN = 14
 
     // ---- levels: walls, gap-move walls, super-fast walls, reverse walls, allowed hits
     private class LevelSpec(val walls: Int, val moves: Int, val fast: Int, val reverse: Int, val maxHits: Int)
@@ -370,6 +371,29 @@ class GameView(context: Context) : View(context) {
     private var lastTapAt = 0.0
     private var slowAfterUntil = 0.0
     private var shieldLeft = 0
+
+    // guided scan (look left -> right -> up): baseline + threshold tuning
+    private var scanStep = 0
+    private var scanStepAt = 0.0
+    private var scanNeutralX = 0f
+    private var scanNeutralY = 0f
+    private var scanNeutralNose = 0f
+    private var scanMinX = 1f
+    private var scanMaxX = 0f
+    private var scanNeutralSum = 0f
+    private var scanNeutralYSum = 0f
+    private var scanNeutralNoseSum = 0f
+    private var scanNeutralN = 0
+    private var scanFaceSum = 0f
+    private var scanFaceN = 0
+    private var scanUpLift = 0f
+    private var scanGotLeft = false
+    private var scanGotRight = false
+    private var scanGotUp = false
+    private var leanMul = 1f
+    private var jumpMul = 1f
+    private var nearMisses = 0
+    var onScanMode: ((Boolean) -> Unit)? = null
     private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
 
@@ -625,7 +649,7 @@ class GameView(context: Context) : View(context) {
         sharePhoto = null
         resetGame()
         beginRecording()
-        beginCalib()
+        beginScan(0)
     }
 
     private fun beginRecording() {
@@ -635,6 +659,108 @@ class GameView(context: Context) : View(context) {
         else recorder?.startRun(true, 30)          // levels: poora level save hota hai
         val full = if (endless) recFullEndless else true
         sfx.tapStart(if (full) 320 else recWindow + 8)
+    }
+
+    private fun beginScan(reason: Int) {
+        scanStep = 0
+        scanStepAt = 0.0
+        scanGotLeft = false
+        scanGotRight = false
+        scanGotUp = false
+        scanMinX = 1f
+        scanMaxX = 0f
+        scanNeutralSum = 0f
+        scanNeutralYSum = 0f
+        scanNeutralNoseSum = 0f
+        scanNeutralN = 0
+        scanFaceSum = 0f
+        scanFaceN = 0
+        scanUpLift = 0f
+        scanNeutralX = 0f
+        scanNeutralY = 0f
+        scanNeutralNose = 0f
+        leanMul = 1f
+        jumpMul = 1f
+        nearMisses = 0
+        liftSm = 0f
+        liftOff = 0f
+        up = false
+        jumpArmed = true
+        setPhase(PHASE_SCAN)
+    }
+
+    private fun scanFace(x: Float, y: Float, noseY: Float, faceH: Float) {
+        if (scanStepAt == 0.0) {
+            scanStepAt = now
+            scanNeutralX = x
+            scanNeutralY = y
+            scanNeutralNose = noseY
+        }
+        // neutral samples (step ke pehle 0.5 s) -> baseline
+        if (now - scanStepAt < 500.0) {
+            scanNeutralSum += x
+            scanNeutralYSum += y
+            scanNeutralNoseSum += noseY
+            scanNeutralN++
+        }
+        scanFaceSum += faceH
+        scanFaceN++
+
+        val raw = -(x - scanNeutralX)
+        val lt = leanTh()
+        val fh = max(0.05f, faceH)
+        when (scanStep) {
+            0 -> {                                  // LEAN LEFT
+                scanMinX = min(scanMinX, x)
+                if (raw < -lt * 1.2f) { scanGotLeft = true; nextScanStep() }
+            }
+            1 -> {                                  // LEAN RIGHT
+                scanMaxX = max(scanMaxX, x)
+                if (raw > lt * 1.2f) { scanGotRight = true; nextScanStep() }
+            }
+            else -> {                               // LOOK UP
+                val lift = max((scanNeutralNose - noseY) / fh, (scanNeutralY - y) / fh)
+                if (lift > scanUpLift) scanUpLift = lift
+                if (lift > jumpTh() * 1.2f) { scanGotUp = true; nextScanStep() }
+            }
+        }
+        // step timeout -> aage badho (kabhi block na ho)
+        if (scanStepAt > 0.0 && now - scanStepAt > 4000.0) nextScanStep()
+    }
+
+    private fun nextScanStep() {
+        if (scanStep >= 2) { finishScan(); return }
+        scanStep++
+        scanStepAt = 0.0
+    }
+
+    private fun finishScan() {
+        if (scanNeutralN > 0) {
+            baseX = scanNeutralSum / scanNeutralN
+            baseY = scanNeutralYSum / scanNeutralN
+            baseNoseY = scanNeutralNoseSum / scanNeutralN
+        }
+        if (scanFaceN > 0) {
+            baseFaceH = scanFaceSum / scanFaceN
+            if (faceW > 0.01f) baseFaceW = faceW
+        }
+        if (scanGotLeft && scanGotRight) {
+            val amp = (scanMaxX - scanMinX) / 2f
+            val cur = leanTh()
+            if (amp > 0.0005f && cur > 0.0005f) leanMul = (0.45f * amp / cur).coerceIn(0.5f, 1.6f)
+            baseX = (scanMaxX + scanMinX) / 2f
+        }
+        if (scanGotUp) {
+            val cur = jumpTh()
+            if (scanUpLift > 0.0005f && cur > 0.0005f) jumpMul = (0.45f * scanUpLift / cur).coerceIn(0.5f, 1.6f)
+        }
+        liftSm = 0f
+        liftOff = 0f
+        up = false
+        jumpArmed = true
+        cdN = 0
+        setPhase(PHASE_COUNT)
+        countdownAt = now
     }
 
     private fun beginCalib() {
@@ -679,7 +805,7 @@ class GameView(context: Context) : View(context) {
         maxHits = sp.maxHits
         resetGame()          // counters + walls abhi reset, countdown se pehle
         beginRecording()
-        beginCalib()
+        beginScan(0)
     }
 
     private fun resetGame() {
@@ -735,8 +861,8 @@ class GameView(context: Context) : View(context) {
         return (faceW / baseFaceW).coerceIn(0.55f, 1.8f)
     }
 
-    private fun leanTh(): Float = LEAN_TH * sensMul() * faceScale()
-    private fun jumpTh(): Float = JUMP_TH * sensMul()
+    private fun leanTh(): Float = LEAN_TH * sensMul() * faceScale() * leanMul
+    private fun jumpTh(): Float = JUMP_TH * sensMul() * jumpMul
 
     private fun inGap(gap: Int, index: Int): Boolean {
         val l = if (isReverse(index)) -lean else lean
@@ -888,6 +1014,26 @@ class GameView(context: Context) : View(context) {
             if (maxHits > 0 && hits > maxHits) {
                 endGame()
             }
+            // near miss: player ne gesture kiya par count nahi hua -> 2 baar me guided recalibration
+            if (phase == PHASE_PLAY) {
+                val gg = if (w.gap == GAP_DUAL) w.altGap else w.gap
+                var near = false
+                when (gg) {
+                    GAP_JUMP -> if (liftSm - liftOff >= jumpTh() * 0.45f) near = true
+                    GAP_LEFT -> {
+                        val ds = if (isReverse(w.index)) 1f else -1f
+                        if (sideways * ds > 0f && abs(sideways) >= leanTh() * 0.25f) near = true
+                    }
+                    GAP_RIGHT -> {
+                        val ds = if (isReverse(w.index)) -1f else 1f
+                        if (sideways * ds > 0f && abs(sideways) >= leanTh() * 0.25f) near = true
+                    }
+                }
+                if (near) {
+                    nearMisses++
+                    if (nearMisses >= 2) { nearMisses = 0; beginScan(2) }
+                }
+            }
         }
     }
 
@@ -1035,6 +1181,8 @@ class GameView(context: Context) : View(context) {
                 setPhase(PHASE_COUNT)
                 countdownAt = now
             }
+        } else if (phase == PHASE_SCAN) {
+            scanFace(x, y, noseY, faceH)
         } else if (phase == PHASE_COUNT) {
             // countdown ke dauraan bhi baseline banao (player asli khel position me hota hai)
             cdSx += x
@@ -1366,8 +1514,7 @@ class GameView(context: Context) : View(context) {
         }
         if (phase == PHASE_PAUSE && autoPaused && faceSeen && now - lastFaceAt < 400.0) {
             autoPaused = false
-            setPhase(PHASE_COUNT)
-            countdownAt = now
+            beginScan(1)
         }
         if (phase == PHASE_PLAY) update(dt)
 
@@ -1577,9 +1724,10 @@ class GameView(context: Context) : View(context) {
             c.drawRect(0f, 0f, cw, chh, fill)
         }
 
-        if (phase != PHASE_CALIB) drawHud(c)
+        if (phase != PHASE_CALIB && phase != PHASE_SCAN) drawHud(c)
 
         if (phase == PHASE_CALIB) drawCalib(c)
+        if (phase == PHASE_SCAN) drawScan(c)
         if (phase == PHASE_COUNT) drawCountdown(c)
         if (phase == PHASE_PAUSE) drawPause(c)
         if (now < msgUntil) drawMsg(c)
@@ -2367,6 +2515,64 @@ class GameView(context: Context) : View(context) {
         drawTopBack(c, calibBackBtn)
     }
 
+    private fun drawScan(c: Canvas) {
+        fill.color = 0xE60E1630.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 22f * sp
+        txt.color = Color.WHITE
+        c.drawText("CALIBRATE", cx, chh * 0.045f + 18f * sp, txt)
+
+        if (cameraDenied) {
+            txt.textSize = 20f * sp
+            txt.color = 0xFFFF7A95.toInt()
+            c.drawText("CAMERA PERMISSION REQUIRED", cx, chh * 0.64f, txt)
+            txt.textSize = 14f * sp
+            txt.color = 0xFFB8D6C8.toInt()
+            c.drawText("Allow camera in Settings", cx, chh * 0.64f + 30f * sp, txt)
+            drawTopBack(c, calibBackBtn)
+            return
+        }
+        if (!faceSeen) {
+            txt.textSize = 20f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText("Look at the camera", cx, chh * 0.64f, txt)
+            drawTopBack(c, calibBackBtn)
+            return
+        }
+
+        val stepText = when (scanStep) { 0 -> "LEAN LEFT"; 1 -> "LEAN RIGHT"; else -> "LOOK UP" }
+        val arrow = when (scanStep) { 0 -> "\u2190"; 1 -> "\u2192"; else -> "\u2191" }
+        txt.textSize = 62f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText(arrow, cx, chh * 0.64f - 46f * sp, txt)
+        txt.textSize = 40f * sp
+        c.drawText(stepText, cx, chh * 0.64f + 14f * sp, txt)
+        txt.textSize = 15f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("hold it for a moment", cx, chh * 0.64f + 46f * sp, txt)
+
+        for (i in 0..2) {
+            val dx = cx - 34f * dp + i * 34f * dp
+            val done = (i == 0 && (scanGotLeft || scanStep > 0)) ||
+                (i == 1 && (scanGotRight || scanStep > 1)) ||
+                (i == 2 && scanGotUp)
+            fill.color = when {
+                done -> 0xFF5EEAD4.toInt()
+                i == scanStep -> 0xFFFFD23F.toInt()
+                else -> 0x33FFFFFF
+            }
+            c.drawCircle(dx, chh * 0.64f + 82f * sp, 6f * dp, fill)
+        }
+
+        txt.textSize = 12f * sp
+        txt.color = 0xFF7FA596.toInt()
+        c.drawText("auto-detects your lean and jump range", cx, chh * 0.64f + 112f * sp, txt)
+
+        drawTopBack(c, calibBackBtn)
+    }
+
     private fun drawCountdown(c: Canvas) {
         val left = ceil(COUNTDOWN_S - (now - countdownAt) / 1000.0).toInt()
         txt.textAlign = Paint.Align.CENTER
@@ -2422,7 +2628,7 @@ class GameView(context: Context) : View(context) {
     fun isLiveCamOn(): Boolean = liveCam
 
     fun isPreviewVisible(): Boolean =
-        liveCam && (phase == PHASE_CALIB || phase == PHASE_COUNT || phase == PHASE_PLAY || phase == PHASE_PAUSE)
+        liveCam && (phase == PHASE_CALIB || phase == PHASE_SCAN || phase == PHASE_COUNT || phase == PHASE_PLAY || phase == PHASE_PAUSE)
 
     private fun toggleLiveCam() {
         liveCam = !liveCam
@@ -2440,6 +2646,8 @@ class GameView(context: Context) : View(context) {
         // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
         if (p == PHASE_PAUSE) sfx.pausePower()
         else if (old == PHASE_PAUSE) sfx.resumePower()
+        if (p == PHASE_SCAN) onScanMode?.invoke(true)
+        else if (old == PHASE_SCAN) onScanMode?.invoke(false)
         if (recOn) {
             if (p == PHASE_PAUSE) sfx.tapSuspend()
             else if (old == PHASE_PAUSE) sfx.tapResume()
@@ -2448,7 +2656,7 @@ class GameView(context: Context) : View(context) {
         // music: menu screens -> calm loop, gameplay -> game loop
         if (p == PHASE_HOME || p == PHASE_MODE || p == PHASE_LEVELS || p == PHASE_HOWTO || p == PHASE_SETTINGS || p == PHASE_SOON) {
             sfx.startMusic(0)
-        } else if (p == PHASE_CALIB || p == PHASE_COUNT || p == PHASE_PLAY) {
+        } else if (p == PHASE_CALIB || p == PHASE_SCAN || p == PHASE_COUNT || p == PHASE_PLAY) {
             sfx.startMusic(1)
         } else if (p == PHASE_OVER) {
             sfx.startMusic(0)
@@ -2465,11 +2673,7 @@ class GameView(context: Context) : View(context) {
     private fun startRun() {
         sfx.start()
         sfx.startMusic()
-        setPhase(PHASE_CALIB)
-        calibStart = 0.0
-        calibSx = 0f
-        calibSy = 0f
-        calibN = 0
+        beginScan(0)
         onStart?.invoke()
     }
 
@@ -3737,18 +3941,16 @@ class GameView(context: Context) : View(context) {
                             breakMode = false
                             playTime = 0.0
                             sfx.resumeMusic()
-                            setPhase(PHASE_COUNT)
-                            countdownAt = now
+                            beginScan(1)
                             return true
                         }
                         sfx.resumeMusic(); autoPaused = false; lastFaceAt = now
-                        setPhase(PHASE_COUNT); countdownAt = now; return true
+                        beginScan(1); return true
                     }
                     if (recalBtn.contains(x, y)) {
                         sfx.tick()
                         sfx.resumeMusic()
-                        calibStart = 0.0; calibSx = 0f; calibSy = 0f; calibN = 0
-                        setPhase(PHASE_CALIB)
+                        beginScan(1)
                         onStart?.invoke()
                         return true
                     }
@@ -3787,7 +3989,7 @@ class GameView(context: Context) : View(context) {
         return true
     }
 
-    fun isRunning() = phase == PHASE_PLAY || phase == PHASE_OVER || phase == PHASE_COUNT || phase == PHASE_CALIB
+    fun isRunning() = phase == PHASE_PLAY || phase == PHASE_OVER || phase == PHASE_COUNT || phase == PHASE_CALIB || phase == PHASE_SCAN
 
     fun onPauseGame() { sfx.pauseMusic() }
 
@@ -3806,9 +4008,9 @@ class GameView(context: Context) : View(context) {
             PHASE_VIDEO -> { setPhase(PHASE_SETTINGS); return true }
             PHASE_POWERS -> { setPhase(PHASE_HOME); return true }
             PHASE_LEVELS -> { setPhase(PHASE_MODE); return true }
-            PHASE_CALIB -> { setPhase(PHASE_HOME); return true }
+            PHASE_CALIB, PHASE_SCAN -> { setPhase(PHASE_HOME); return true }
             PHASE_PLAY -> { sfx.pauseMusic(); setPhase(PHASE_PAUSE); return true }
-            PHASE_PAUSE -> { sfx.resumeMusic(); lastFaceAt = now; setPhase(PHASE_COUNT); countdownAt = now; return true }
+            PHASE_PAUSE -> { sfx.resumeMusic(); lastFaceAt = now; beginScan(1); return true }
             PHASE_OVER -> { setPhase(PHASE_LEVELS); return true }
             PHASE_COUNT -> { setPhase(PHASE_PAUSE); return true }
         }

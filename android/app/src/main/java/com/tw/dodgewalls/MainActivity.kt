@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
         gameView.camProvider = { uprightBitmap }
         gameView.micProvider = { micLast30() }
         gameView.onRequestMic = { requestMic() }
+        gameView.onScanMode = { big -> setPreviewBig(big) }
         // mini preview: invisible (alpha 0) outside the game, never GONE, so the camera surface stays alive
         gameView.onLiveCam = { show ->
             previewView.alpha = if (show) 1f else 0f
@@ -227,6 +228,27 @@ class MainActivity : ComponentActivity() {
                 Log.w(TAG, "export failed", e)
             }
         }.start()
+    }
+
+    private fun setPreviewBig(big: Boolean) {
+        try {
+            val density = resources.displayMetrics.density
+            val lp = previewView.layoutParams as FrameLayout.LayoutParams
+            if (big) {
+                val pw = (190 * density).toInt()
+                lp.width = pw
+                lp.height = (pw * 16f / 9f).toInt()
+                lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                lp.setMargins(0, (64 * density).toInt(), 0, 0)
+            } else {
+                val pw = (64 * density).toInt()
+                lp.width = pw
+                lp.height = (pw * 16f / 9f).toInt()
+                lp.gravity = Gravity.BOTTOM or Gravity.END
+                lp.setMargins(0, 0, (8 * density).toInt(), (44 * density).toInt())
+            }
+            previewView.layoutParams = lp
+        } catch (e: Exception) { }
     }
 
     private fun ensureCamera() {
