@@ -212,6 +212,7 @@ class GameView(context: Context) : View(context) {
     private var sideways = 0f
     private var liftSm = 0f
     private var liftOff = 0f            // slow baseline of the resting lift (baseline offset fix)
+    private var leanOff = 0f            // slow baseline of the resting lean (same fix for left/right)
     private var jumpReadyAt = 0.0       // jump re-arms after this even if the head stays up
     private var cdSx = 0f
     private var cdSy = 0f
@@ -684,6 +685,7 @@ class GameView(context: Context) : View(context) {
         nearMisses = 0
         liftSm = 0f
         liftOff = 0f
+        leanOff = 0f
         up = false
         jumpArmed = true
         setPhase(PHASE_SCAN)
@@ -696,8 +698,8 @@ class GameView(context: Context) : View(context) {
             scanNeutralY = y
             scanNeutralNose = noseY
         }
-        // neutral samples (step ke pehle 0.5 s) -> baseline
-        if (now - scanStepAt < 500.0) {
+        // neutral samples (sirf step 0 ke pehle 0.5 s, jab player seedha hai) -> baseline
+        if (scanStep == 0 && now - scanStepAt < 500.0) {
             scanNeutralSum += x
             scanNeutralYSum += y
             scanNeutralNoseSum += noseY
@@ -748,7 +750,7 @@ class GameView(context: Context) : View(context) {
             val amp = (scanMaxX - scanMinX) / 2f
             val cur = leanTh()
             if (amp > 0.0005f && cur > 0.0005f) leanMul = (0.45f * amp / cur).coerceIn(0.5f, 1.6f)
-            baseX = (scanMaxX + scanMinX) / 2f
+            if (scanNeutralN == 0) baseX = (scanMaxX + scanMinX) / 2f
         }
         if (scanGotUp) {
             val cur = jumpTh()
@@ -756,6 +758,7 @@ class GameView(context: Context) : View(context) {
         }
         liftSm = 0f
         liftOff = 0f
+        leanOff = 0f
         up = false
         jumpArmed = true
         cdN = 0
@@ -1208,7 +1211,10 @@ class GameView(context: Context) : View(context) {
         headX = hx
         headY = hy
         val dx = headX - baseX
-        val raw = -dx
+        val raw0 = -dx
+        // resting lean ka slow baseline: baseX kabhi galat ho jaye to bhi lean khud theek ho jata hai
+        leanOff += (raw0 - leanOff) * 0.0012f
+        val raw = raw0 - leanOff
         val lt = leanTh()
         lean = when {
             raw > lt * 0.55f -> 1
@@ -1505,7 +1511,12 @@ class GameView(context: Context) : View(context) {
                     baseFaceH = cdFaceH / cdN
                     liftSm = 0f
                     liftOff = 0f
+                    leanOff = 0f
                 }
+                cdSx = 0f
+                cdSy = 0f
+                cdNose = 0f
+                cdFaceH = 0f
                 cdN = 0
                 setPhase(PHASE_PLAY)
                 lastFaceAt = now          // auto-pause turant na ho
@@ -2651,6 +2662,7 @@ class GameView(context: Context) : View(context) {
         // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
         if (p == PHASE_PAUSE) sfx.pausePower()
         else if (old == PHASE_PAUSE) sfx.resumePower()
+        if (p == PHASE_COUNT) { cdSx = 0f; cdSy = 0f; cdNose = 0f; cdFaceH = 0f; cdN = 0 }
         if (p == PHASE_SCAN) onScanMode?.invoke(true)
         else if (old == PHASE_SCAN) onScanMode?.invoke(false)
         if (recOn) {
