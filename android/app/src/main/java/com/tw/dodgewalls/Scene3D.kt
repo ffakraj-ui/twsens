@@ -29,8 +29,8 @@ import java.nio.IntBuffer
 /**
  * Filament 3D scene.
  * - apna material: assets/tw_panel.filamat (matc se compile, unlit + texture)
- * - apne mesh: assets/models/*.bin (GLB se nikale hue positions/uvs/indices)
- * - GLB ki textures: assets/tex/*.png
+ * - apne mesh: assets/models (corridor.bin, wall.bin) - GLB se nikale positions/uvs/indices
+ * - GLB ki textures: assets/tex (corridor_0/1, wall_0/1 png)
  * gltfio use nahi hota.
  */
 class Scene3D(private val ctx: Context) {
