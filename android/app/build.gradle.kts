@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "com.tw.dodgewalls"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.tw.dodgewalls"
         minSdk = 30
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 2
         versionName = "2.0"
 
