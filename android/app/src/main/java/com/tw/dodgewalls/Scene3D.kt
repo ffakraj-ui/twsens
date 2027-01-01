@@ -139,7 +139,7 @@ class Scene3D(private val ctx: Context) {
 
             step = "instances"
             val sampler = TextureSampler(
-                TextureSampler.MagFilter.LINEAR, TextureSampler.MinFilter.LINEAR,
+                TextureSampler.MinFilter.LINEAR, TextureSampler.MagFilter.LINEAR,
                 TextureSampler.WrapMode.REPEAT
             )
             fun mk(mi: MaterialInstance, md: Model, m: Int) {
