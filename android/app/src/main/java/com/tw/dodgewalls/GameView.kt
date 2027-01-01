@@ -1763,9 +1763,17 @@ class GameView(context: Context) : View(context) {
         if (!scene3DActive) drawCorridor(c)
         if (!scene3DActive && Scene3D.lastError.isNotEmpty()) {
             txt.textAlign = Paint.Align.CENTER
-            txt.textSize = 10f * sp
+            txt.textSize = 9f * sp
             txt.color = 0xFFFF7A95.toInt()
-            c.drawText("3D off: " + Scene3D.lastError.take(90), cx, chh - 10f * dp, txt)
+            val msg = "3D off: " + Scene3D.lastError
+            val per = 62
+            var li = 0
+            var off = 0
+            while (off < msg.length && li < 4) {
+                c.drawText(msg.substring(off, min(msg.length, off + per)), cx, chh - (10f + (3 - li) * 11f) * dp, txt)
+                off += per
+                li++
+            }
         }
 
         // rings and walls together, far to near (reused array, no allocation)

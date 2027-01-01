@@ -63,6 +63,8 @@ class Scene3D(private val ctx: Context) {
             surfaceW = maxOf(1, w)
             surfaceH = maxOf(1, h)
 
+            step = "load"
+            try { com.google.android.filament.Filament.init() } catch (t: Throwable) { }
             step = "engine"
             val e = Engine.create()
             engine = e
