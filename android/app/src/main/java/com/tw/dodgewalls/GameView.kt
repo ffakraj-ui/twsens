@@ -1686,9 +1686,12 @@ class GameView(context: Context) : View(context) {
             cv.scale(w / cw, h / chh)
             cleanCapture = true
             captureMode = true
-            render(cv)
-            captureMode = false
-            cleanCapture = false
+            try {
+                render(cv)
+            } finally {
+                captureMode = false
+                cleanCapture = false
+            }
             cv.restore()
             rec.offerFrame(
                 bmp, camProvider?.invoke(),
@@ -1758,6 +1761,12 @@ class GameView(context: Context) : View(context) {
         c.rotate(Math.toDegrees(roll.toDouble()).toFloat(), cx, cy)
 
         if (!scene3DActive) drawCorridor(c)
+        if (!scene3DActive && Scene3D.lastError.isNotEmpty()) {
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 10f * sp
+            txt.color = 0xFFFF7A95.toInt()
+            c.drawText("3D off: " + Scene3D.lastError.take(90), cx, chh - 10f * dp, txt)
+        }
 
         // rings and walls together, far to near (reused array, no allocation)
         var count = 0

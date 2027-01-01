@@ -47,6 +47,8 @@ class Scene3D(private val ctx: Context) {
     private var surfaceH = 1
 
     companion object {
+        /** last init error (screen par dikhaya jata hai, debugging ke liye) */
+        @JvmField var lastError: String = ""
         const val MAX_TILES = 30
         const val CORRIDOR_SEGS = 9
         const val CORRIDOR_LEN = 4f
@@ -55,10 +57,13 @@ class Scene3D(private val ctx: Context) {
 
     fun init(surface: Surface, w: Int, h: Int): Boolean {
         if (ready) return true
+        lastError = ""
+        var step = "start"
         try {
             surfaceW = maxOf(1, w)
             surfaceH = maxOf(1, h)
 
+            step = "engine"
             val e = Engine.create()
             engine = e
             renderer = e.createRenderer()
@@ -98,6 +103,7 @@ class Scene3D(private val ctx: Context) {
             co.clearColor = doubleArrayOf(0.012, 0.07, 0.05, 1.0)
             renderer!!.setClearOptions(co)
 
+            step = "ambient"
             // ambient light (bina iske corridor ke dark panels lagbhag kaale dikhte hain)
             val ibl = IndirectLight.Builder()
                 .irradiance(1, floatArrayOf(0.42f, 0.62f, 0.66f))
@@ -105,6 +111,7 @@ class Scene3D(private val ctx: Context) {
                 .build(e)
             sc.indirectLight = ibl
 
+            step = "fog"
             // fog: door ka corridor andhere me ghul jata hai
             val fo = v.fogOptions
             fo.enabled = true
@@ -122,6 +129,7 @@ class Scene3D(private val ctx: Context) {
             bo.threshold = true
             v.bloomOptions = bo
 
+            step = "gltfio"
             val prov = UbershaderProvider(e)
             provider = prov
             val al = AssetLoader(e, prov, EntityManager.get())
@@ -130,6 +138,7 @@ class Scene3D(private val ctx: Context) {
             resourceLoader = rl
 
             // ---- wall tile asset: 1 asset + instances ----
+            step = "assets"
             val wallBuf = readAsset("models/wall_tile.glb")
             if (wallBuf != null) {
                 val a: FilamentAsset? = al.createAsset(wallBuf)
@@ -166,6 +175,7 @@ class Scene3D(private val ctx: Context) {
             }
 
             if (wallRoots.isEmpty() || corridorRoots.isEmpty()) {
+                lastError = "asset load failed (wall=${wallRoots.size}, corridor=${corridorRoots.size})"
                 Log.w(TAG, "assets missing, 3D off")
                 return false
             }
@@ -173,6 +183,7 @@ class Scene3D(private val ctx: Context) {
             ready = true
             return true
         } catch (t: Throwable) {
+            lastError = step + ": " + (t.javaClass.simpleName) + " " + (t.message ?: "")
             Log.w(TAG, "3D init failed", t)
             ready = false
             return false
