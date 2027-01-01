@@ -117,10 +117,10 @@ class Scene3D(private val ctx: Context) {
             // fog: door ka corridor andhere me ghul jata hai
             val fo = v.fogOptions
             fo.enabled = true
-            fo.distance = 24f
-            fo.density = 0.14f
-            fo.maximumOpacity = 0.88f
-            fo.color = floatArrayOf(0.016f, 0.075f, 0.055f)
+            fo.distance = 30f
+            fo.density = 0.022f
+            fo.maximumOpacity = 0.70f
+            fo.color = floatArrayOf(0.02f, 0.085f, 0.065f)
             fo.heightFalloff = 0.0f
             v.fogOptions = fo
 
