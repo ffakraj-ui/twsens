@@ -238,8 +238,8 @@ class MainActivity : ComponentActivity() {
                 val pw = (190 * density).toInt()
                 lp.width = pw
                 lp.height = (pw * 16f / 9f).toInt()
-                lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                lp.setMargins(0, (64 * density).toInt(), 0, 0)
+                lp.gravity = Gravity.CENTER
+                lp.setMargins(0, 0, 0, 0)
             } else {
                 val pw = (64 * density).toInt()
                 lp.width = pw

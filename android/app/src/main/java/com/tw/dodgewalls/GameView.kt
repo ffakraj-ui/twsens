@@ -171,7 +171,7 @@ class GameView(context: Context) : View(context) {
     private val PWR_SLOW = 2
     private val PWR_AUTO = 3
     private val PWR_RUSH = 4
-    private val PWR_NAMES = arrayOf("SHIELD", "2x SCORE", "SLOW-MO", "AUTO DODGE", "RUSH")
+    private val PWR_NAMES = arrayOf("SHIELD", "5x SCORE", "SLOW-MO", "AUTO DODGE", "RUSH")
     private val PWR_SHORT = arrayOf("S", "2x", "SL", "A", "R")
     private val PWR_COLORS = intArrayOf(0xFF4FC3F7.toInt(), 0xFFFFD23F.toInt(), 0xFFA78BFA.toInt(), 0xFF38FF9A.toInt(), 0xFFFF7A45.toInt())
 
@@ -369,6 +369,9 @@ class GameView(context: Context) : View(context) {
     private var powerNextAt = 30
     private var powerMeter = 0f            // 0..1 - 50 clean walls = full charge
     private fun meterStep(): Float = 1f / 50f        // 50 clean walls = full charge
+
+    // score: har 100 walls par +10%
+    private fun wallScoreMul(): Float = 1f + 0.10f * (dodged / 100)
     private var powerChoice = PWR_AUTO     // home -> POWERS screen
     private var lastTapAt = 0.0
     private var slowAfterUntil = 0.0
@@ -397,6 +400,8 @@ class GameView(context: Context) : View(context) {
     private var nearMisses = 0
     private var confirmKind = 0            // 0 none, 1 restart, 2 home, 3 clear data, 4 end run
     private var overPending = false
+    private var noHitUntil = 0.0          // power khatam hone ke baad 2 s tak koi hit nahi
+    private var hitWindowUntil = 0.0      // pehla hit -> 10 s ka window (meter gray)
     private var overAt = 0.0
     var onScanMode: ((Boolean) -> Unit)? = null
     private val hitTimes = ArrayList<Double>()
@@ -550,14 +555,27 @@ class GameView(context: Context) : View(context) {
     private fun speedNow(): Float {
         if (endless) {
             // 1000 walls tak dheere-dheere +15% (challenge walls ki apni speed alag hai)
-            val ramp = min(1f, dodged / 2500f)
-            return SPEED_BASE * 1.05f * (1f + 0.20f * ramp)
+            return SPEED_BASE * 1.05f * endlessSpeedMul(dodged)
         }
         val step = max(1f, totalWalls * 0.05f)
         val steps = (dodged / step).toInt()
         val gain = min(SPEED_MAX_GAIN, steps * 0.01f)
         val lvl = 1f + levelIndex * 0.012f     // har level thoda tez
         return SPEED_BASE * lvl * (1f + gain)
+    }
+
+    private val SP_W = intArrayOf(0, 100, 200, 300, 400, 500)
+    private val SP_V = floatArrayOf(1f, 1.125f, 1.15f, 1.175f, 1.2f, 1.25f)
+
+    private fun endlessSpeedMul(d: Int): Float {
+        if (d >= 500) return 1.25f
+        for (i in 1 until SP_W.size) {
+            if (d <= SP_W[i]) {
+                val t = (d - SP_W[i - 1]).toFloat() / (SP_W[i] - SP_W[i - 1])
+                return SP_V[i - 1] + (SP_V[i] - SP_V[i - 1]) * t
+            }
+        }
+        return 1.25f
     }
 
     private fun currentSpeed(): Float {
@@ -628,6 +646,7 @@ class GameView(context: Context) : View(context) {
         powerTimeLeft = 0.0
         powerWallsLeft = 0
         slowAfterUntil = now + 4000.0        // khatam hote hi 4 s tak dheere-dheere normal
+        noHitUntil = now + 2000.0            // aur 2 s tak koi wall hit nahi
         sfx.stopPower()
         // agla power-up kam se kam 85 walls baad, zyada se zyada 300 ke andar
         powerNextAt = dodged + 85 + Random.nextInt(0, 140)
@@ -649,6 +668,8 @@ class GameView(context: Context) : View(context) {
         powerMeter = 0f
         hitTimes.clear()
         slowAfterUntil = 0.0
+        noHitUntil = 0.0
+        hitWindowUntil = 0.0
         lastTapAt = 0.0
         powerNextAt = 18 + Random.nextInt(0, 20)
         sharePhoto = null
@@ -915,6 +936,7 @@ class GameView(context: Context) : View(context) {
 
     private fun judge(w: Wall) {
         var ok = passes(w)
+        if (!ok && now < noHitUntil) ok = true
         recordEvent(w, ok)
 
         if (ok) {
@@ -941,10 +963,11 @@ class GameView(context: Context) : View(context) {
                     else -> 1
                 }
                 var pts = 10 * mult
-                if (power == PWR_SCORE2) pts *= 2
+                if (power == PWR_SCORE2) pts *= 5
                 if (power == PWR_RUSH) pts *= 3
                 val k = kindOf(w.index)
                 if (k == KIND_FAST || k == KIND_REVERSE) pts += 5
+                pts = (pts * wallScoreMul()).toInt()
                 score += pts
                 if (dodged % 100 == 0) {
                     score += 500
@@ -962,6 +985,7 @@ class GameView(context: Context) : View(context) {
                 var pts = 10 * mult
                 val k = kindOf(w.index)
                 if (k == KIND_FAST || k == KIND_REVERSE) pts += 5
+                pts = (pts * wallScoreMul()).toInt()
                 score += pts
             }
             spawnBurst(cx, chh * 0.52f, 0xFF5EEAD4.toInt(), 12)
@@ -996,10 +1020,13 @@ class GameView(context: Context) : View(context) {
             hits++
             streak = 0
             if (endless) {
-                // 10 second ke andar 2 hit -> jitna charge hua hai khatam (full ho to nahi)
-                hitTimes.add(now)
-                while (hitTimes.isNotEmpty() && now - hitTimes[0] > 10000.0) hitTimes.removeAt(0)
-                if (hitTimes.size >= 2 && powerMeter < 1f) powerMeter = 0f
+                // 1 hit -> 10 s ka window (meter gray + ulta time). Us window me dusra hit -> charge khatam
+                if (now < hitWindowUntil) {
+                    if (powerMeter < 1f) powerMeter = 0f
+                    hitWindowUntil = 0.0
+                } else {
+                    hitWindowUntil = now + 10000.0
+                }
                 hearts--
                 if (hearts <= 0) { finishEndless(); return }
             }
@@ -1315,7 +1342,7 @@ class GameView(context: Context) : View(context) {
             }
             val targetMul = when {
                 power == PWR_SLOW -> 0.55f
-                power == PWR_RUSH -> 3.2f
+                power == PWR_RUSH -> 4.16f
                 now < slowAfterUntil -> {
                     // power khatam hone ke baad dheere-dheere normal speed (4 s tak)
                     val left = ((slowAfterUntil - now) / 4000.0).toFloat().coerceIn(0f, 1f)
@@ -1337,13 +1364,17 @@ class GameView(context: Context) : View(context) {
                         val sg = if (isReverse(nw.index)) 1 else -1
                         lean = sg
                         sideways = sg * leanTh() * 2f
+                        camXTarget = sg * 0.8f
+                        roll = sg * 0.2f
                     }
                     GAP_RIGHT -> {
                         val sg = if (isReverse(nw.index)) -1 else 1
                         lean = sg
                         sideways = sg * leanTh() * 2f
+                        camXTarget = sg * 0.8f
+                        roll = sg * 0.2f
                     }
-                    GAP_CENTER -> { lean = 0; sideways = 0f }
+                    GAP_CENTER -> { lean = 0; sideways = 0f; camXTarget = 0f; roll = 0f }
                     GAP_JUMP -> { up = true; upAt = now }
                 }
             }
@@ -1561,7 +1592,7 @@ class GameView(context: Context) : View(context) {
         if (passPulse > 0f) passPulse = max(0f, passPulse - dt * 3.5f)
 
         // camera smoothing + bob + jump spring
-        camX += (camXTarget - camX) * min(1f, dt * 12f)
+        camX += (camXTarget - camX) * min(1f, dt * (if (endless && (power == PWR_AUTO || power == PWR_RUSH)) 30f else 12f))
         val jt = if (up) 1f else 0f
         jumpVel += ((jt - jumpAnim) * 210f - jumpVel * 20f) * dt
         jumpAnim += jumpVel * dt
@@ -2482,13 +2513,18 @@ class GameView(context: Context) : View(context) {
             fill.color = 0x33FFFFFF
             rect.set(mx, my, mx + mw, my + mh)
             c.drawRoundRect(rect, mw / 2f, mw / 2f, fill)
+            val hitWin = now < hitWindowUntil
             val lvl = my + mh * (1f - powerMeter.coerceIn(0f, 1f))
             if (powerMeter > 0.01f) {
                 c.save()
                 path.reset()
                 path.addRoundRect(rect, mw / 2f, mw / 2f, Path.Direction.CW)
                 c.clipPath(path)
-                fill.color = if (powerMeter >= 1f) 0xFFFFD23F.toInt() else 0xFF3DD6F5.toInt()
+                fill.color = when {
+                    hitWin -> 0xFF8A93A8.toInt()          // 1 hit ke baad gray
+                    powerMeter >= 1f -> 0xFFFFD23F.toInt()
+                    else -> 0xFF3DD6F5.toInt()
+                }
                 val wave = sin(now / 180.0).toFloat() * 2.5f * dp
                 path.reset()
                 path.moveTo(mx, lvl + wave)
@@ -2500,6 +2536,12 @@ class GameView(context: Context) : View(context) {
                 c.restore()
             }
             label(c, "POWER", mx + mw / 2f, my + mh + 14f * dp, 9f, 0xFF9DC3B3.toInt())
+            if (hitWin) {
+                // ulta time: kitna bacha hai (10 s se countdown)
+                val left = ceil((hitWindowUntil - now) / 1000.0).toInt().coerceAtLeast(0)
+                label(c, left.toString() + "s", mx + mw + 8f * dp, my + mh - 4f * dp, 13f, 0xFF8A93A8.toInt(), Paint.Align.LEFT)
+                label(c, "1 HIT", mx + mw + 8f * dp, my + mh - 22f * dp, 10f, 0xFF8A93A8.toInt(), Paint.Align.LEFT)
+            }
             if (powerMeter >= 1f) {
                 val blink = ((now / 400).toInt() % 2 == 0)
                 label(c, "DOUBLE TAP", mx + mw + 8f * dp, my + mh - 4f * dp, 12f,
@@ -2586,10 +2628,11 @@ class GameView(context: Context) : View(context) {
         txt.color = 0xFF9DC3B3.toInt()
         c.drawText("keep your face inside the frame", cx, chh * 0.035f + 46f * sp, txt)
 
-        // frame around the big camera preview (190dp x 16:9, top 64dp)
+        // frame around the big camera preview (190dp x 16:9, screen ke bilkul center me)
         val pw = 190f * dp
         val ph = pw * 16f / 9f
-        val fr = RectF(cx - pw / 2f - 10f * dp, 64f * dp - 10f * dp, cx + pw / 2f + 10f * dp, 64f * dp + ph + 10f * dp)
+        val ptop = chh / 2f - ph / 2f
+        val fr = RectF(cx - pw / 2f - 10f * dp, ptop - 10f * dp, cx + pw / 2f + 10f * dp, ptop + ph + 10f * dp)
         stroke.color = 0x555EEAD4
         stroke.strokeWidth = 12f * dp
         c.drawRoundRect(fr, 30f * dp, 30f * dp, stroke)
@@ -2610,7 +2653,7 @@ class GameView(context: Context) : View(context) {
         c.drawLine(fr.right, fr.bottom - bl, fr.right, fr.bottom, stroke)
         c.drawLine(fr.right, fr.bottom, fr.right - bl, fr.bottom, stroke)
 
-        val by = fr.bottom + 30f * dp
+        val by = fr.bottom + 22f * dp
 
         if (cameraDenied) {
             txt.textSize = 20f * sp
@@ -2632,28 +2675,26 @@ class GameView(context: Context) : View(context) {
 
         val stepText = when (scanStep) { 0 -> "LEAN LEFT"; 1 -> "LEAN RIGHT"; else -> "LOOK UP" }
         val arrow = when (scanStep) { 0 -> "\u2190"; 1 -> "\u2192"; else -> "\u2191" }
-        txt.textSize = 54f * sp
+        txt.textSize = 30f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText(arrow, cx, by + 52f * dp, txt)
-        txt.textSize = 34f * sp
-        c.drawText(stepText, cx, by + 100f * dp, txt)
-        txt.textSize = 13f * sp
+        c.drawText(arrow + "  " + stepText, cx, by + 32f * dp, txt)
+        txt.textSize = 12f * sp
         txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("hold it for a moment", cx, by + 126f * dp, txt)
+        c.drawText("hold it for a moment", cx, by + 54f * dp, txt)
 
         // progress bar (0-100%) + step dots
         val prog = ((scanStep + (if (scanStep == 0 && scanGotLeft) 1f else 0f)) / 3f).coerceIn(0f, 1f)
         val barW = cw * 0.56f
-        val barY = by + 150f * dp
+        val barY = by + 74f * dp
         fill.color = 0x33FFFFFF
         rect.set(cx - barW / 2f, barY, cx + barW / 2f, barY + 10f * dp)
         c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
         fill.color = 0xFF5EEAD4.toInt()
         rect.set(cx - barW / 2f, barY, cx - barW / 2f + barW * prog, barY + 10f * dp)
         c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
-        txt.textSize = 12f * sp
+        txt.textSize = 11f * sp
         txt.color = 0xFF9DC3B3.toInt()
-        c.drawText((prog * 100).toInt().toString() + "%", cx, barY + 30f * dp, txt)
+        c.drawText((prog * 100).toInt().toString() + "%", cx, barY + 26f * dp, txt)
 
         for (i in 0..2) {
             val dx = cx - 34f * dp + i * 34f * dp
@@ -2665,12 +2706,12 @@ class GameView(context: Context) : View(context) {
                 i == scanStep -> 0xFFFFD23F.toInt()
                 else -> 0x33FFFFFF
             }
-            c.drawCircle(dx, barY + 56f * dp, 6f * dp, fill)
+            c.drawCircle(dx, barY + 46f * dp, 6f * dp, fill)
         }
 
-        txt.textSize = 11f * sp
+        txt.textSize = 10f * sp
         txt.color = 0xFF7FA596.toInt()
-        c.drawText("auto-detects your lean and jump range", cx, barY + 84f * dp, txt)
+        c.drawText("auto-detects your lean and jump range", cx, barY + 68f * dp, txt)
 
         drawTopBack(c, calibBackBtn)
     }
@@ -2869,12 +2910,13 @@ class GameView(context: Context) : View(context) {
     }
 
     private val POWER_DESCS = arrayOf(
-        "blocks one hit",
-        "double score for 15s",
-        "slow motion for 15s",
-        "auto plays the right gap",
-        "3x speed, auto-play, triple score"
+        "blocks one hit for you",
+        "score x5 on every wall",
+        "everything moves in slow motion",
+        "plays the right gap automatically",
+        "4x speed, auto-play, score x3"
     )
+    private val PWR_SECS = arrayOf("lasts 30s or 1 hit", "lasts 15s", "lasts 15s", "lasts 35s", "lasts 10s")
 
     private fun drawPowers(c: Canvas) {
         screenBg(c)
@@ -3217,85 +3259,82 @@ class GameView(context: Context) : View(context) {
         screenBg(c)
 
         txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 30f * sp
+        txt.textSize = 28f * sp
         txt.color = Color.WHITE
-        c.drawText("TUTORIAL", cx, chh * 0.10f, txt)
-        txt.textSize = 12f * sp
-        txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("how to play + all powers", cx, chh * 0.10f + 22f * dp, txt)
-
-        // controls
-        var y = chh * 0.155f
-        txt.textAlign = Paint.Align.LEFT
-        txt.textSize = 14f * sp
-        txt.color = 0xFFFFD23F.toInt()
-        c.drawText("CONTROLS", 26f * dp, y, txt)
-        y += 26f * dp
-        val ctrl = arrayOf(
-            arrayOf("\u2190", "LEAN LEFT", "lean your head left"),
-            arrayOf("\u2192", "LEAN RIGHT", "lean your head right"),
-            arrayOf("\u2191", "JUMP", "lift your head up"),
-            arrayOf("\u2022", "CENTER", "stay straight")
-        )
-        for (r in ctrl) {
-            txt.textSize = 20f * sp
-            txt.color = 0xFF5EEAD4.toInt()
-            c.drawText(r[0], 34f * dp, y + 6f * dp, txt)
-            txt.textSize = 15f * sp
-            txt.color = Color.WHITE
-            c.drawText(r[1], 66f * dp, y + 4f * dp, txt)
-            txt.textSize = 11f * sp
-            txt.color = 0xFF9DC3B3.toInt()
-            c.drawText(r[2], 190f * dp, y + 4f * dp, txt)
-            y += 30f * dp
-        }
-
-        // walls
-        y += 10f * dp
-        txt.textSize = 14f * sp
-        txt.color = 0xFFFFD23F.toInt()
-        c.drawText("SPECIAL WALLS", 26f * dp, y, txt)
-        y += 26f * dp
-        val walls = arrayOf(
-            arrayOf("SUPER FAST!", "the wall rushes at you"),
-            arrayOf("GAP MOVES!", "the gap jumps to a new spot"),
-            arrayOf("INVERT!", "controls are flipped for a few walls")
-        )
-        for (r in walls) {
-            txt.textSize = 15f * sp
-            txt.color = 0xFFA78BFA.toInt()
-            c.drawText(r[0], 34f * dp, y, txt)
-            txt.textSize = 11f * sp
-            txt.color = 0xFF9DC3B3.toInt()
-            c.drawText(r[1], 190f * dp, y, txt)
-            y += 26f * dp
-        }
-
-        // powers
-        y += 10f * dp
-        txt.textSize = 14f * sp
-        txt.color = 0xFFFFD23F.toInt()
-        c.drawText("POWERS (ENDLESS)", 26f * dp, y, txt)
-        y += 24f * dp
+        c.drawText("TUTORIAL", cx, chh * 0.075f, txt)
         txt.textSize = 11f * sp
         txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("50 clean walls = charge full -> double tap to use", 26f * dp, y, txt)
-        y += 24f * dp
+        c.drawText("everything about the game, powers and the charge", cx, chh * 0.075f + 20f * dp, txt)
+
+        val lx = 24f * dp
+        val dx2 = 168f * dp
+        var y = chh * 0.135f
+
+        fun head(t: String) {
+            txt.textAlign = Paint.Align.LEFT
+            txt.textSize = 13f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText(t, lx, y, txt)
+            y += 22f * dp
+        }
+        fun row(l: String, d: String, col: Int = 0xFFFFFFFF.toInt(), sz: Float = 13f) {
+            txt.textAlign = Paint.Align.LEFT
+            txt.textSize = sz * sp
+            txt.color = col
+            c.drawText(l, lx + 8f * dp, y, txt)
+            txt.textSize = 10.5f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText(d, dx2, y, txt)
+            y += 20f * dp
+        }
+
+        head("CONTROLS  (use your real head)")
+        row("\u2190 LEAN LEFT", "lean your head left for a left gap", 0xFF5EEAD4.toInt())
+        row("\u2192 LEAN RIGHT", "lean your head right for a right gap", 0xFF5EEAD4.toInt())
+        row("\u2191 JUMP", "lift your head up for a jump gap", 0xFF8EF7C4.toInt())
+        row("\u2022 CENTER", "stay straight for a centre gap", 0xFFCFE9FF.toInt())
+        y += 6f * dp
+
+        head("WALLS")
+        row("SUPER FAST!", "wall rushes at you - speed stays but harder", 0xFFA78BFA.toInt())
+        row("GAP MOVES!", "gap jumps to a new spot just before you reach it", 0xFFA78BFA.toInt())
+        row("INVERT!", "left/right are flipped for a few walls", 0xFFFF5D7A.toInt())
+        row("DUAL GAP", "two gaps - any one of them works", 0xFF9DC3B3.toInt())
+        y += 6f * dp
+
+        head("HEARTS (ENDLESS)")
+        row("10 hearts", "every hit takes one heart, 0 = game over", 0xFFFF7A95.toInt())
+        row("+1 heart", "every 100 walls you pass", 0xFF7FE7C8.toInt())
+        y += 6f * dp
+
+        head("CHARGE -> POWER")
+        row("50 clean walls", "the liquid bar fills, full = double tap to use", 0xFF3DD6F5.toInt())
+        row("1 hit", "bar turns GRAY + 10 s countdown starts", 0xFF8A93A8.toInt())
+        row("2nd hit in 10 s", "charge is lost - start filling again", 0xFFFF7A95.toInt())
+        row("after 10 s", "colour returns to blue, charge is safe", 0xFF7FE7C8.toInt())
+        row("bar full", "hits cannot reset it - use it any time", 0xFFFFD23F.toInt())
+        y += 6f * dp
+
+        head("POWERS  (pick one on home -> POWERS)")
         for (i in 0..4) {
-            drawIcon(c, powerIconName(i), 40f * dp, y - 2f * dp, 26f * dp)
-            txt.textSize = 14f * sp
+            drawIcon(c, powerIconName(i), lx + 14f * dp, y - 2f * dp, 22f * dp)
+            txt.textAlign = Paint.Align.LEFT
+            txt.textSize = 13f * sp
             txt.color = Color.WHITE
-            c.drawText(PWR_NAMES[i], 62f * dp, y, txt)
-            txt.textSize = 11f * sp
+            c.drawText(PWR_NAMES[i], lx + 28f * dp, y, txt)
+            txt.textSize = 10.5f * sp
             txt.color = 0xFF9DC3B3.toInt()
-            c.drawText(POWER_DESCS[i], 190f * dp, y, txt)
-            y += 26f * dp
+            c.drawText(POWER_DESCS[i] + "  -  " + PWR_SECS[i], dx2, y, txt)
+            y += 20f * dp
         }
+        y += 4f * dp
 
-        txt.textSize = 11f * sp
+        txt.textAlign = Paint.Align.LEFT
+        txt.textSize = 10.5f * sp
         txt.color = 0xFF7FA596.toInt()
-        c.drawText("1 hit is ok - 2 hits within 10s reset the charge", 26f * dp, y + 6f * dp, txt)
-        c.drawText("in ENDLESS you have 10 hearts", 26f * dp, y + 24f * dp, txt)
+        c.drawText("when a power ends: 4 s slow speed + 2 s safe (no wall can hit you)", lx, y, txt)
+        c.drawText("auto dodge and rush play the real gaps for you - camera control is off", lx, y + 18f * dp, txt)
+        c.drawText("score grows +10% every 100 walls in endless", lx, y + 36f * dp, txt)
 
         drawTopBack(c, backBtn)
     }
