@@ -2167,6 +2167,21 @@ class GameView(context: Context) : View(context) {
         c.drawPath(path, stroke)
     }
 
+    private var wallTexBmp: android.graphics.Bitmap? = null
+    private var wallTexTried = false
+    private val texPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    private val texRect = RectF()
+
+    private fun wallTex(): android.graphics.Bitmap? {
+        if (!wallTexTried) {
+            wallTexTried = true
+            try {
+                wallTexBmp = android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/wall_tile.png"))
+            } catch (e: Exception) { wallTexBmp = null }
+        }
+        return wallTexBmp
+    }
+
     private fun drawTile(c: Canvas, x0: Float, x1: Float, y0: Float, y1: Float, d: Float, hit: Boolean, good: Boolean) {
         var x = px(x0, d)
         var y = py(y0, d)
@@ -2181,18 +2196,29 @@ class GameView(context: Context) : View(context) {
         path.reset(); path.addRect(x, y, x + w, y + h, Path.Direction.CW)
         c.clipPath(path)
 
-        fill.shader = null
-        fill.color = if (hit) 0xFF5c0a1c.toInt() else 0xFF8d0f2e.toInt()
-        c.drawRect(x, y, x + w, y + h, fill)
+        val tex = wallTex()
+        if (tex != null) {
+            // 3D asset (wall panel tile) ka texture
+            texRect.set(x, y, x + w, y + h)
+            c.drawBitmap(tex, null, texRect, texPaint)
+            // theme ke hisaab se halka dim
+            fill.shader = null
+            fill.color = if (hit) 0xB35c0a1c.toInt() else 0x55301018.toInt()
+            c.drawRect(x, y, x + w, y + h, fill)
+        } else {
+            fill.shader = null
+            fill.color = if (hit) 0xFF5c0a1c.toInt() else 0xFF8d0f2e.toInt()
+            c.drawRect(x, y, x + w, y + h, fill)
 
-        // diagonal stripes
-        stroke.color = if (hit) 0x40ff5a78 else 0x6bff6e96
-        stroke.strokeWidth = max(2f, h / 22f)
-        val step = max(8f, h / 11f)
-        var i = x - h
-        while (i < x + w + h) {
-            c.drawLine(i, y + h, i + h, y, stroke)
-            i += step
+            // diagonal stripes
+            stroke.color = if (hit) 0x40ff5a78 else 0x6bff6e96
+            stroke.strokeWidth = max(2f, h / 22f)
+            val step = max(8f, h / 11f)
+            var i = x - h
+            while (i < x + w + h) {
+                c.drawLine(i, y + h, i + h, y, stroke)
+                i += step
+            }
         }
         c.restore()
 
