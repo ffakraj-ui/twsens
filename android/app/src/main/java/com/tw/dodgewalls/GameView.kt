@@ -372,6 +372,13 @@ class GameView(context: Context) : View(context) {
 
     // score: har 100 walls par +10%
     private fun wallScoreMul(): Float = 1f + 0.10f * (dodged / 100)
+
+    // streak bonus: har streak point par 10% (50 tak), 50 ke baad har point par 20% (cumulative)
+    private fun streakScoreMul(): Float {
+        val s = streak
+        val pct = if (s <= 50) s * 10f else 500f + (s - 50) * 20f
+        return 1f + pct / 100f
+    }
     private var powerChoice = PWR_AUTO     // home -> POWERS screen
     private var lastTapAt = 0.0
     private var slowAfterUntil = 0.0
@@ -521,10 +528,11 @@ class GameView(context: Context) : View(context) {
             }
             // ek invert ke baad kam se kam 150 walls, tabhi agla invert
             if (kind == KIND_REVERSE && endlessPlan.size - lastInvertEnd < 150) kind = KIND_MOVE
+            val grow = min(20, endlessPlan.size / 800)   // time ke saath lamba hota jata hai
             val len = when (kind) {
-                KIND_FAST -> 6 + Random.nextInt(4)      // 6-9
-                KIND_MOVE -> 5 + Random.nextInt(4)      // 5-8
-                else -> 4 + Random.nextInt(3)           // 4-6 (easy)
+                KIND_FAST -> 20 + Random.nextInt(11) + grow     // 20-30+
+                KIND_MOVE -> 20 + Random.nextInt(11) + grow     // 20-30+
+                else -> 4 + Random.nextInt(3)                   // invert 4-6 (easy)
             }
             repeat(len) { endlessPlan.add(kind) }
             if (kind == KIND_REVERSE) lastInvertEnd = endlessPlan.size
@@ -956,13 +964,7 @@ class GameView(context: Context) : View(context) {
                 w.power = -1
             }
             if (endless) {
-                val mult = when {
-                    streak >= 50 -> 5
-                    streak >= 25 -> 3
-                    streak >= 10 -> 2
-                    else -> 1
-                }
-                var pts = 10 * mult
+                var pts = (10 * streakScoreMul()).toInt()
                 if (power == PWR_SCORE2) pts *= 5
                 if (power == PWR_RUSH) pts *= 3
                 val k = kindOf(w.index)
@@ -970,19 +972,13 @@ class GameView(context: Context) : View(context) {
                 pts = (pts * wallScoreMul()).toInt()
                 score += pts
                 if (dodged % 100 == 0) {
-                    score += 500
-                    if (hearts < 10) hearts++ else score += 1000
+                    score += (500 * streakScoreMul()).toInt()
+                    if (hearts < 10) hearts++ else score += (1000 * streakScoreMul()).toInt()
                     msgText = if (hearts >= 10) "HEART FULL  +1000" else "HEART +1"
                     msgUntil = now + 700.0
                 }
             } else {
-                val mult = when {
-                    streak >= 50 -> 5
-                    streak >= 25 -> 3
-                    streak >= 10 -> 2
-                    else -> 1
-                }
-                var pts = 10 * mult
+                var pts = (10 * streakScoreMul()).toInt()
                 val k = kindOf(w.index)
                 if (k == KIND_FAST || k == KIND_REVERSE) pts += 5
                 pts = (pts * wallScoreMul()).toInt()
@@ -2787,9 +2783,9 @@ class GameView(context: Context) : View(context) {
         fadeIn = 1f
         screenAnim = 0f
         onLiveCam?.invoke(isPreviewVisible())
-        // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
-        if (p == PHASE_PAUSE) sfx.pausePower()
-        else if (old == PHASE_PAUSE) sfx.resumePower()
+        // power-up sound: pause / face scan / countdown me ruke, sirf play me chale
+        if (p == PHASE_PAUSE || p == PHASE_SCAN || p == PHASE_COUNT) sfx.pausePower()
+        else if (p == PHASE_PLAY && (old == PHASE_PAUSE || old == PHASE_SCAN || old == PHASE_COUNT)) sfx.resumePower()
         if (p == PHASE_COUNT) { cdSx = 0f; cdSy = 0f; cdNose = 0f; cdFaceH = 0f; cdFaceW = 0f; cdN = 0 }
         if (p == PHASE_SCAN) onScanMode?.invoke(true)
         else if (old == PHASE_SCAN) onScanMode?.invoke(false)
@@ -3334,7 +3330,7 @@ class GameView(context: Context) : View(context) {
         txt.color = 0xFF7FA596.toInt()
         c.drawText("when a power ends: 4 s slow speed + 2 s safe (no wall can hit you)", lx, y, txt)
         c.drawText("auto dodge and rush play the real gaps for you - camera control is off", lx, y + 18f * dp, txt)
-        c.drawText("score grows +10% every 100 walls in endless", lx, y + 36f * dp, txt)
+        c.drawText("score: +10% every 100 walls, streak: +10% per point (50+ = +20%)", lx, y + 36f * dp, txt)
 
         drawTopBack(c, backBtn)
     }
