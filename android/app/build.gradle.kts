@@ -13,6 +13,11 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "2.0"
+
+        ndk {
+            // sirf phone ABIs (x86/x86_64 libs hata do -> APK ~24 MB chhota)
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
