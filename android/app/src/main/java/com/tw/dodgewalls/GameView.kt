@@ -1617,8 +1617,12 @@ class GameView(context: Context) : View(context) {
             pi--
         }
 
-        render(c)
+        // 3D pehle render karo, phir 2D overlay -> dono ek hi frame me (koi lag nahi)
+        val s3a = scene3D
+        scene3DActive = s3a != null && s3a.ready &&
+            (phase == PHASE_CALIB || phase == PHASE_COUNT || phase == PHASE_PLAY || phase == PHASE_PAUSE)
         updateScene3D()
+        render(c)
         captureVideoFrame()
         invalidate()
     }
@@ -1651,7 +1655,7 @@ class GameView(context: Context) : View(context) {
                         if (g2 != null && inRect(g2, tcx, tcy)) continue
                         if (ti >= Scene3D.MAX_TILES) break
                         // tile ka pivot neeche hai (y 0..1) -> centre ke liye aadha tile neeche
-                        s3.setTile(ti, tcx, -(y0 + y1) / 2f - CH3 / 2f, w.worldZ, CW3, CH3)
+                        s3.setTile(ti, tcx, -(y0 + y1) / 2f - CH3 / 2f, w.worldZ + 0.093f, CW3, CH3)
                         ti++
                     }
                 }
@@ -2147,8 +2151,8 @@ class GameView(context: Context) : View(context) {
 
         // textured 3D surfaces (floor, ceiling, both walls) - perspective mapped
         loadCorrTex()
-        val ft = corrFloorTex
-        val wt = corrWallTex
+        val ft = if (captureMode) null else corrFloorTex
+        val wt = if (captureMode) null else corrWallTex
         if (ft != null && wt != null) {
             drawTexSurface(c, ft, 0)
             drawTexSurface(c, ft, 1)
