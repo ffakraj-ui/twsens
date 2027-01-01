@@ -411,6 +411,9 @@ class GameView(context: Context) : View(context) {
     private var hitWindowUntil = 0.0      // pehla hit -> 10 s ka window (meter gray)
     private var overAt = 0.0
     var onScanMode: ((Boolean) -> Unit)? = null
+    var scene3D: Scene3D? = null            // Filament 3D scene (null = 2D fallback)
+    private var scene3DActive = false
+    private var captureMode = false
     private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
 
@@ -1615,8 +1618,48 @@ class GameView(context: Context) : View(context) {
         }
 
         render(c)
+        updateScene3D()
         captureVideoFrame()
         invalidate()
+    }
+
+    // ---- 3D scene (Filament) -------------------------------------------------
+
+    private fun updateScene3D() {
+        val s3 = scene3D ?: return
+        if (!s3.ready || !scene3DActive) return
+        try {
+            val fov = Math.toDegrees(2.0 * kotlin.math.atan(chh / (2.0 * focalNow))).toFloat()
+            s3.setCamera(camX, -camY, camZ, roll, fov)
+            s3.setCorridor(camZ, W, H)
+
+            var ti = 0
+            for (w in walls) {
+                val d = w.worldZ - camZ
+                if (d <= 0.3f || d > 26f) continue
+                val g = gapRectNow(w)
+                val g2: FloatArray? = if (w.gap == GAP_DUAL) gapRect(w.altGap) else null
+                for (rr in 0..2) {
+                    for (cc in 0..2) {
+                        val x0 = -W + cc * CW3
+                        val x1 = x0 + CW3
+                        val y0 = -H + rr * CH3
+                        val y1 = y0 + CH3
+                        val tcx = (x0 + x1) / 2f
+                        val tcy = (y0 + y1) / 2f
+                        if (inRect(g, tcx, tcy)) continue
+                        if (g2 != null && inRect(g2, tcx, tcy)) continue
+                        if (ti >= Scene3D.MAX_TILES) break
+                        // tile ka pivot neeche hai (y 0..1) -> centre ke liye aadha tile neeche
+                        s3.setTile(ti, tcx, -(y0 + y1) / 2f - CH3 / 2f, w.worldZ, CW3, CH3)
+                        ti++
+                    }
+                }
+            }
+            while (ti < Scene3D.MAX_TILES) { s3.hideTile(ti); ti++ }
+
+            s3.render(System.nanoTime())
+        } catch (t: Throwable) { }
     }
 
 
@@ -1642,9 +1685,11 @@ class GameView(context: Context) : View(context) {
             cv.save()
             cv.scale(w / cw, h / chh)
             cleanCapture = true
+            captureMode = true
             try {
                 render(cv)
             } finally {
+                captureMode = false
                 cleanCapture = false
             }
             cv.restore()
@@ -1686,11 +1731,17 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun render(c: Canvas) {
-        c.drawColor(0xFF02120c.toInt())
-        // backdrop glow
-        fill.shader = null
-        fill.color = 0xFF03281c.toInt()
-        c.drawRect(0f, 0f, cw, chh, fill)
+        val s3 = scene3D
+        val use3D = !captureMode && s3 != null && s3.ready &&
+            (phase == PHASE_CALIB || phase == PHASE_COUNT || phase == PHASE_PLAY || phase == PHASE_PAUSE)
+        scene3DActive = use3D
+        if (!use3D) {
+            c.drawColor(0xFF02120c.toInt())
+            // backdrop glow
+            fill.shader = null
+            fill.color = 0xFF03281c.toInt()
+            c.drawRect(0f, 0f, cw, chh, fill)
+        }
 
         if (phase == PHASE_HOME) { drawWithSlide(c) { drawHome(c) }; drawFade(c); return }
         if (phase == PHASE_HOWTO) { drawWithSlide(c) { drawHowTo(c) }; drawFade(c); return }
@@ -1709,7 +1760,21 @@ class GameView(context: Context) : View(context) {
         }
         c.rotate(Math.toDegrees(roll.toDouble()).toFloat(), cx, cy)
 
-        drawCorridor(c)
+        if (!scene3DActive) drawCorridor(c)
+        if (!scene3DActive && Scene3D.lastError.isNotEmpty()) {
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = 9f * sp
+            txt.color = 0xFFFF7A95.toInt()
+            val msg = "3D off: " + Scene3D.lastError
+            val per = 62
+            var li = 0
+            var off = 0
+            while (off < msg.length && li < 4) {
+                c.drawText(msg.substring(off, min(msg.length, off + per)), cx, chh - (10f + (3 - li) * 11f) * dp, txt)
+                off += per
+                li++
+            }
+        }
 
         // rings and walls together, far to near (reused array, no allocation)
         var count = 0
@@ -1743,7 +1808,7 @@ class GameView(context: Context) : View(context) {
         }
         for (i in 0 until count) {
             val it = items[i]
-            if (it.wall == null) drawRing(c, it.d) else drawWall(c, it.wall!!, it.d)
+            if (it.wall == null) { if (!scene3DActive) drawRing(c, it.d) } else drawWall(c, it.wall!!, it.d)
         }
 
         c.restore()
@@ -2302,7 +2367,7 @@ class GameView(context: Context) : View(context) {
         val g2: FloatArray? = if (w.gap == GAP_DUAL) gapRect(w.altGap) else null
         val good = (w === nearestWall) && !w.resolved && passes(w)
 
-        run {
+        if (!scene3DActive) {
             for (rr in 0..2) {
                 for (cc in 0..2) {
                     val x0 = -W + cc * CW3
