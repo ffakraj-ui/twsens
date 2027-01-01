@@ -92,42 +92,6 @@ class MainActivity : ComponentActivity() {
 
         val root = FrameLayout(this)
 
-        // ---- 3D scene (Filament) behind the game view -------------------------
-        val sceneView = TextureView(this)
-        root.addView(sceneView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        sceneView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                try {
-                    val surf = Surface(st)
-                    sceneSurface = surf
-                    val s3 = Scene3D(this@MainActivity)
-                    if (s3.init(surf, w, h)) {
-                        scene3D = s3
-                        gameView.scene3D = s3
-                    } else {
-                        scene3D = null
-                        gameView.scene3D = null
-                    }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "3D scene init failed", t)
-                    gameView.scene3D = null
-                }
-            }
-            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                scene3D?.resize(w, h)
-            }
-            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                try { scene3D?.release() } catch (t: Throwable) { }
-                scene3D = null
-                gameView.scene3D = null
-                try { sceneSurface?.release() } catch (t: Throwable) { }
-                sceneSurface = null
-                return true
-            }
-            override fun onSurfaceTextureUpdated(st: SurfaceTexture) { }
-        }
-
         root.addView(
             gameView,
             FrameLayout.LayoutParams(
@@ -317,8 +281,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private var scene3D: Scene3D? = null
-    private var sceneSurface: Surface? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var previewUseCase: Preview? = null
     private var analysisUseCase: ImageAnalysis? = null
@@ -477,8 +439,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        try { scene3D?.release() } catch (t: Throwable) { }
-        scene3D = null
         try { landmarker?.close() } catch (e: Exception) { /* ignore */ }
         executor.shutdown()
     }
