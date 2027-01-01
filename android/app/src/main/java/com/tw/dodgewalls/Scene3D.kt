@@ -5,6 +5,7 @@ import android.util.Log
 import android.view.Surface
 import com.google.android.filament.Camera
 import com.google.android.filament.Engine
+import com.google.android.filament.IndirectLight
 import com.google.android.filament.EntityManager
 import com.google.android.filament.LightManager
 import com.google.android.filament.Renderer
@@ -78,7 +79,7 @@ class Scene3D(private val ctx: Context) {
             val keyEntity = em.create()
             LightManager.Builder(LightManager.Type.DIRECTIONAL)
                 .color(0.85f, 0.92f, 1f)
-                .intensity(70000f)
+                .intensity(95000f)
                 .direction(-0.35f, -0.75f, 0.55f)
                 .castShadows(false)
                 .build(e, keyEntity)
@@ -97,6 +98,30 @@ class Scene3D(private val ctx: Context) {
             co.clearColor = doubleArrayOf(0.012, 0.07, 0.05, 1.0)
             renderer!!.setClearOptions(co)
 
+            // ambient light (bina iske corridor ke dark panels lagbhag kaale dikhte hain)
+            val ibl = IndirectLight.Builder()
+                .irradiance(1, floatArrayOf(0.42f, 0.62f, 0.66f))
+                .intensity(28000f)
+                .build(e)
+            sc.indirectLight = ibl
+
+            // fog: door ka corridor andhere me ghul jata hai
+            val fo = v.fogOptions
+            fo.enabled = true
+            fo.distance = 24f
+            fo.density = 0.14f
+            fo.maximumOpacity = 0.88f
+            fo.color = floatArrayOf(0.016f, 0.075f, 0.055f)
+            fo.heightFalloff = 0.0f
+            v.fogOptions = fo
+
+            // neon strips ka glow
+            val bo = v.bloomOptions
+            bo.enabled = true
+            bo.strength = 0.22f
+            bo.threshold = true
+            v.bloomOptions = bo
+
             val prov = UbershaderProvider(e)
             provider = prov
             val al = AssetLoader(e, prov, EntityManager.get())
@@ -114,7 +139,10 @@ class Scene3D(private val ctx: Context) {
                     wallRoots.add(a.root)
                     for (i in 1 until MAX_TILES) {
                         val inst: FilamentInstance? = al.createInstance(a)
-                        if (inst != null) wallRoots.add(inst.root)
+                        if (inst != null) {
+                            wallRoots.add(inst.root)
+                            sc.addEntities(inst.entities)
+                        }
                     }
                 }
             }
@@ -129,7 +157,10 @@ class Scene3D(private val ctx: Context) {
                     corridorRoots.add(a.root)
                     for (i in 1 until CORRIDOR_SEGS) {
                         val inst: FilamentInstance? = al.createInstance(a)
-                        if (inst != null) corridorRoots.add(inst.root)
+                        if (inst != null) {
+                            corridorRoots.add(inst.root)
+                            sc.addEntities(inst.entities)
+                        }
                     }
                 }
             }
