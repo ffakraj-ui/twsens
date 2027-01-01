@@ -218,6 +218,7 @@ class GameView(context: Context) : View(context) {
     private var cdSy = 0f
     private var cdNose = 0f
     private var cdFaceH = 0f
+    private var cdFaceW = 0f
     private var cdN = 0
     private var jumpArmed = true
     private var upAt = 0.0
@@ -394,6 +395,9 @@ class GameView(context: Context) : View(context) {
     private var leanMul = 1f
     private var jumpMul = 1f
     private var nearMisses = 0
+    private var confirmKind = 0            // 0 none, 1 restart, 2 home, 3 clear data, 4 end run
+    private var overPending = false
+    private var overAt = 0.0
     var onScanMode: ((Boolean) -> Unit)? = null
     private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
@@ -744,7 +748,6 @@ class GameView(context: Context) : View(context) {
         }
         if (scanFaceN > 0) {
             baseFaceH = scanFaceSum / scanFaceN
-            if (faceW > 0.01f) baseFaceW = faceW
         }
         if (scanGotLeft && scanGotRight) {
             val amp = (scanMaxX - scanMinX) / 2f
@@ -795,8 +798,9 @@ class GameView(context: Context) : View(context) {
         }
         writeRunLog(false)
         if (recOn) { recorder?.freeze(); sfx.tapSuspend() }
-        setPhase(PHASE_OVER)
         nearestWall = null
+        overPending = true
+        overAt = now + 1100.0
         sfxEnd()
     }
 
@@ -1111,6 +1115,16 @@ class GameView(context: Context) : View(context) {
         return statsCache
     }
 
+    private fun clearRunData() {
+        Thread {
+            try {
+                val dir = java.io.File(context.filesDir, "data/runs")
+                dir.listFiles()?.forEach { it.delete() }
+                statsCache = "0 runs"
+            } catch (e: Exception) { }
+        }.start()
+    }
+
     private fun endGame() {
         setPhase(PHASE_OVER)
         nearestWall = null
@@ -1159,9 +1173,9 @@ class GameView(context: Context) : View(context) {
 
     fun onFace(x: Float, y: Float, w: Float, noseY: Float = 0.5f, faceH: Float = 0.2f) {
         faceSeen = true
-        faceW = w
+        faceW = w.coerceIn(0.05f, 0.9f)
         noseYNow = noseY
-        faceHNow = faceH
+        faceHNow = faceH.coerceIn(0.05f, 0.9f)
         lastFaceAt = now
         cameraDenied = false
         if (phase == PHASE_CALIB) {
@@ -1192,6 +1206,7 @@ class GameView(context: Context) : View(context) {
             cdSy += y
             cdNose += noseY
             cdFaceH += faceH
+            cdFaceW += w
             cdN++
         } else if (phase == PHASE_PLAY || phase == PHASE_OVER) {
             readHead(x, y)
@@ -1283,6 +1298,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun update(dt: Float) {
+        if (overPending) return
         playTime += dt
         if (endless) {
             if (playTime >= 300.0) {
@@ -1509,6 +1525,7 @@ class GameView(context: Context) : View(context) {
                     baseY = cdSy / cdN
                     baseNoseY = cdNose / cdN
                     baseFaceH = cdFaceH / cdN
+                    baseFaceW = (cdFaceW / cdN).coerceIn(0.06f, 0.7f)
                     liftSm = 0f
                     liftOff = 0f
                     leanOff = 0f
@@ -1517,12 +1534,17 @@ class GameView(context: Context) : View(context) {
                 cdSy = 0f
                 cdNose = 0f
                 cdFaceH = 0f
+                cdFaceW = 0f
                 cdN = 0
                 setPhase(PHASE_PLAY)
                 lastFaceAt = now          // auto-pause turant na ho
                 levelShown = 0
                 sfxGo()
             }
+        }
+        if (overPending && now >= overAt) {
+            overPending = false
+            setPhase(PHASE_OVER)
         }
         if (phase == PHASE_PLAY && now - lastFaceAt > 1200.0) {
             autoPaused = true
@@ -1734,6 +1756,16 @@ class GameView(context: Context) : View(context) {
             }
         }
 
+        if (overPending) {
+            val k = ((now - (overAt - 1100.0)) / 1100.0).coerceIn(0.0, 1.0).toFloat()
+            fill.color = Color.argb((120 * k).toInt(), 255, 30, 70)
+            c.drawRect(0f, 0f, cw, chh, fill)
+            txt.textAlign = Paint.Align.CENTER
+            txt.textSize = (40f + 30f * k) * sp
+            txt.color = Color.argb((255 * (0.4f + 0.6f * k)).toInt(), 255, 255, 255)
+            c.drawText("OUT OF HEARTS", cx, chh * 0.46f, txt)
+        }
+
         // red vignette when you get hit
         if (hitFlash > 0.01f) {
             fill.color = Color.argb((hitFlash * 120f).toInt(), 255, 30, 70)
@@ -1919,20 +1951,27 @@ class GameView(context: Context) : View(context) {
         txt.color = 0xFFFFD23F.toInt()
         c.drawText("WALLS", cx, chh * 0.12f + 62f * sp, txt)
 
-        // loading bar
+        // loading bar with 0-100%
         val bw = cw * 0.62f
-        val by = chh * 0.86f
+        val by = chh * 0.84f
         fill.color = 0x33FFFFFF
-        rect.set(cx - bw / 2f, by, cx + bw / 2f, by + 8f * dp)
-        c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
+        rect.set(cx - bw / 2f, by, cx + bw / 2f, by + 12f * dp)
+        c.drawRoundRect(rect, 6f * dp, 6f * dp, fill)
         fill.color = 0xFF35E0E8.toInt()
-        rect.set(cx - bw / 2f, by, cx - bw / 2f + bw * p, by + 8f * dp)
-        c.drawRoundRect(rect, 4f * dp, 4f * dp, fill)
-        c.drawCircle(cx - bw / 2f + bw * p, by + 4f * dp, 8f * dp, fill)
+        rect.set(cx - bw / 2f, by, cx - bw / 2f + bw * p, by + 12f * dp)
+        c.drawRoundRect(rect, 6f * dp, 6f * dp, fill)
+
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 22f * sp
+        txt.color = 0xFF35E0E8.toInt()
+        c.drawText((p * 100).toInt().toString() + "%", cx, by + 46f * dp, txt)
+        txt.textSize = 12f * sp
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText("LOADING", cx, by - 16f * dp, txt)
 
         txt.textSize = 14f * sp
         txt.color = 0xFFB8D6C8.toInt()
-        c.drawText("by TW", cx, by + 40f * dp, txt)
+        c.drawText("by TW", cx, by + 78f * dp, txt)
 
         if (p >= 1f) setPhase(PHASE_HOME)
     }
@@ -2532,42 +2571,89 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawScan(c: Canvas) {
-        fill.color = 0xE60E1630.toInt()
+        fill.color = 0xFF070C1C.toInt()
         c.drawRect(0f, 0f, cw, chh, fill)
 
+        // soft glow behind the frame
+        fill.color = 0x225EEAD4
+        c.drawCircle(cx, chh * 0.30f, cw * 0.62f, fill)
+
         txt.textAlign = Paint.Align.CENTER
-        txt.textSize = 22f * sp
+        txt.textSize = 26f * sp
         txt.color = Color.WHITE
-        c.drawText("CALIBRATE", cx, chh * 0.045f + 18f * sp, txt)
+        c.drawText("FACE SCAN", cx, chh * 0.035f + 22f * sp, txt)
+        txt.textSize = 12f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("keep your face inside the frame", cx, chh * 0.035f + 46f * sp, txt)
+
+        // frame around the big camera preview (190dp x 16:9, top 64dp)
+        val pw = 190f * dp
+        val ph = pw * 16f / 9f
+        val fr = RectF(cx - pw / 2f - 10f * dp, 64f * dp - 10f * dp, cx + pw / 2f + 10f * dp, 64f * dp + ph + 10f * dp)
+        stroke.color = 0x555EEAD4
+        stroke.strokeWidth = 12f * dp
+        c.drawRoundRect(fr, 30f * dp, 30f * dp, stroke)
+        stroke.color = 0xFF5EEAD4.toInt()
+        stroke.strokeWidth = 3f * dp
+        c.drawRoundRect(fr, 30f * dp, 30f * dp, stroke)
+
+        // corner brackets
+        stroke.color = 0xFFFFD23F.toInt()
+        stroke.strokeWidth = 5f * dp
+        val bl = 26f * dp
+        c.drawLine(fr.left, fr.top + bl, fr.left, fr.top, stroke)
+        c.drawLine(fr.left, fr.top, fr.left + bl, fr.top, stroke)
+        c.drawLine(fr.right, fr.top + bl, fr.right, fr.top, stroke)
+        c.drawLine(fr.right, fr.top, fr.right - bl, fr.top, stroke)
+        c.drawLine(fr.left, fr.bottom - bl, fr.left, fr.bottom, stroke)
+        c.drawLine(fr.left, fr.bottom, fr.left + bl, fr.bottom, stroke)
+        c.drawLine(fr.right, fr.bottom - bl, fr.right, fr.bottom, stroke)
+        c.drawLine(fr.right, fr.bottom, fr.right - bl, fr.bottom, stroke)
+
+        val by = fr.bottom + 30f * dp
 
         if (cameraDenied) {
             txt.textSize = 20f * sp
             txt.color = 0xFFFF7A95.toInt()
-            c.drawText("CAMERA PERMISSION REQUIRED", cx, chh * 0.64f, txt)
+            c.drawText("CAMERA PERMISSION REQUIRED", cx, by + 20f * dp, txt)
             txt.textSize = 14f * sp
             txt.color = 0xFFB8D6C8.toInt()
-            c.drawText("Allow camera in Settings", cx, chh * 0.64f + 30f * sp, txt)
+            c.drawText("Allow camera in Settings", cx, by + 50f * dp, txt)
             drawTopBack(c, calibBackBtn)
             return
         }
         if (!faceSeen) {
             txt.textSize = 20f * sp
             txt.color = 0xFFFFD23F.toInt()
-            c.drawText("Look at the camera", cx, chh * 0.64f, txt)
+            c.drawText("Look at the camera", cx, by + 20f * dp, txt)
             drawTopBack(c, calibBackBtn)
             return
         }
 
         val stepText = when (scanStep) { 0 -> "LEAN LEFT"; 1 -> "LEAN RIGHT"; else -> "LOOK UP" }
         val arrow = when (scanStep) { 0 -> "\u2190"; 1 -> "\u2192"; else -> "\u2191" }
-        txt.textSize = 62f * sp
+        txt.textSize = 54f * sp
         txt.color = 0xFFFFD23F.toInt()
-        c.drawText(arrow, cx, chh * 0.64f - 46f * sp, txt)
-        txt.textSize = 40f * sp
-        c.drawText(stepText, cx, chh * 0.64f + 14f * sp, txt)
-        txt.textSize = 15f * sp
+        c.drawText(arrow, cx, by + 52f * dp, txt)
+        txt.textSize = 34f * sp
+        c.drawText(stepText, cx, by + 100f * dp, txt)
+        txt.textSize = 13f * sp
         txt.color = 0xFF9DC3B3.toInt()
-        c.drawText("hold it for a moment", cx, chh * 0.64f + 46f * sp, txt)
+        c.drawText("hold it for a moment", cx, by + 126f * dp, txt)
+
+        // progress bar (0-100%) + step dots
+        val prog = ((scanStep + (if (scanStep == 0 && scanGotLeft) 1f else 0f)) / 3f).coerceIn(0f, 1f)
+        val barW = cw * 0.56f
+        val barY = by + 150f * dp
+        fill.color = 0x33FFFFFF
+        rect.set(cx - barW / 2f, barY, cx + barW / 2f, barY + 10f * dp)
+        c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
+        fill.color = 0xFF5EEAD4.toInt()
+        rect.set(cx - barW / 2f, barY, cx - barW / 2f + barW * prog, barY + 10f * dp)
+        c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
+        txt.textSize = 12f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText((prog * 100).toInt().toString() + "%", cx, barY + 30f * dp, txt)
 
         for (i in 0..2) {
             val dx = cx - 34f * dp + i * 34f * dp
@@ -2579,12 +2665,12 @@ class GameView(context: Context) : View(context) {
                 i == scanStep -> 0xFFFFD23F.toInt()
                 else -> 0x33FFFFFF
             }
-            c.drawCircle(dx, chh * 0.64f + 82f * sp, 6f * dp, fill)
+            c.drawCircle(dx, barY + 56f * dp, 6f * dp, fill)
         }
 
-        txt.textSize = 12f * sp
+        txt.textSize = 11f * sp
         txt.color = 0xFF7FA596.toInt()
-        c.drawText("auto-detects your lean and jump range", cx, chh * 0.64f + 112f * sp, txt)
+        c.drawText("auto-detects your lean and jump range", cx, barY + 84f * dp, txt)
 
         drawTopBack(c, calibBackBtn)
     }
@@ -2614,6 +2700,7 @@ class GameView(context: Context) : View(context) {
     private val micBtn = RectF()
     private val videoBtn = RectF()
     private val fullBtn = RectF()
+    private val clearBtn = RectF()
     private val powersBtn = RectF()
     private val powerCardBtn = arrayOf(RectF(), RectF(), RectF(), RectF(), RectF())
     private val win30Btn = RectF()
@@ -2662,7 +2749,7 @@ class GameView(context: Context) : View(context) {
         // power-up sound: pause screen / break par ruke, wapas aane par wahin se chale
         if (p == PHASE_PAUSE) sfx.pausePower()
         else if (old == PHASE_PAUSE) sfx.resumePower()
-        if (p == PHASE_COUNT) { cdSx = 0f; cdSy = 0f; cdNose = 0f; cdFaceH = 0f; cdN = 0 }
+        if (p == PHASE_COUNT) { cdSx = 0f; cdSy = 0f; cdNose = 0f; cdFaceH = 0f; cdFaceW = 0f; cdN = 0 }
         if (p == PHASE_SCAN) onScanMode?.invoke(true)
         else if (old == PHASE_SCAN) onScanMode?.invoke(false)
         if (recOn) {
@@ -2773,13 +2860,12 @@ class GameView(context: Context) : View(context) {
         txt.color = Color.WHITE
         c.drawText("LEVELS", levelsHomeBtn.centerX(), levelsHomeBtn.centerY() + 20f * dp, txt)
         c.drawText("POWERS", powersBtn.centerX(), powersBtn.centerY() + 20f * dp, txt)
-        c.drawText("HOW TO", howBtn.centerX(), howBtn.centerY() + 20f * dp, txt)
+        c.drawText("TUTORIAL", howBtn.centerX(), howBtn.centerY() + 20f * dp, txt)
 
-        // footer
-        txt.textSize = 11f * sp
+        // tip line (bottom text hata ke buttons ke neeche)
+        txt.textSize = 12f * sp
         txt.color = 0xFF7A86A8.toInt()
-        c.drawText("Lean left / right  -  lift your head to jump", cx, chh * 0.90f, txt)
-        c.drawText("Camera stays on your phone", cx, chh * 0.94f, txt)
+        c.drawText("Lean left / right  -  lift your head to jump", cx, rowTop + smallH + 26f * dp, txt)
     }
 
     private val POWER_DESCS = arrayOf(
@@ -3110,8 +3196,21 @@ class GameView(context: Context) : View(context) {
         txt.color = 0xFF9DC3B3.toInt()
         c.drawText(dataStats(), cx, exportBtn.centerY() + 14f * dp, txt)
 
+        // CLEAR DATA (confirmation ke baad)
+        clearBtn.set(left, exportBtn.bottom + 10f * dp, right, exportBtn.bottom + 56f * dp)
+        fill.color = 0x1AFF4D7D
+        c.drawRoundRect(clearBtn, 14f * dp, 14f * dp, fill)
+        stroke.color = 0xFFFF7A95.toInt()
+        stroke.strokeWidth = 1.5f * dp
+        c.drawRoundRect(clearBtn, 14f * dp, 14f * dp, stroke)
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 15f * sp
+        txt.color = 0xFFFF7A95.toInt()
+        c.drawText("CLEAR DATA", cx, clearBtn.centerY() + 5f * sp, txt)
+
         drawTopBack(c, settingsBackBtn)
         drawRecConfirm(c)
+        drawConfirmOverlay(c)
     }
 
     private fun drawHowTo(c: Canvas) {
@@ -3120,29 +3219,126 @@ class GameView(context: Context) : View(context) {
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 30f * sp
         txt.color = Color.WHITE
-        c.drawText("HOW TO PLAY", cx, chh * 0.13f, txt)
+        c.drawText("TUTORIAL", cx, chh * 0.10f, txt)
+        txt.textSize = 12f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("how to play + all powers", cx, chh * 0.10f + 22f * dp, txt)
 
-        val rows = arrayOf(
-            arrayOf("\u2190  LEAN LEFT", "lean your head left", "0xFF5EEAD4"),
-            arrayOf("\u2192  LEAN RIGHT", "lean your head right", "0xFF5EEAD4"),
-            arrayOf("\u2191  JUMP", "lift your head up", "0xFF8EF7C4"),
-            arrayOf("\u2022  STAY CENTER", "stay straight", "0xFFCFE9FF"),
-            arrayOf("GAP MOVES!", "the gap jumps to a new spot", "0xFFA78BFA"),
-            arrayOf("INVERT!", "controls are flipped for a few walls", "0xFFFF5D7A")
+        // controls
+        var y = chh * 0.155f
+        txt.textAlign = Paint.Align.LEFT
+        txt.textSize = 14f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("CONTROLS", 26f * dp, y, txt)
+        y += 26f * dp
+        val ctrl = arrayOf(
+            arrayOf("\u2190", "LEAN LEFT", "lean your head left"),
+            arrayOf("\u2192", "LEAN RIGHT", "lean your head right"),
+            arrayOf("\u2191", "JUMP", "lift your head up"),
+            arrayOf("\u2022", "CENTER", "stay straight")
         )
-        var y = chh * 0.22f
-        for (r in rows) {
-            val col = android.graphics.Color.parseColor("#" + r[2].substring(2))
+        for (r in ctrl) {
             txt.textSize = 20f * sp
-            txt.color = col
-            c.drawText(r[0], cx, y, txt)
-            txt.textSize = 13f * sp
+            txt.color = 0xFF5EEAD4.toInt()
+            c.drawText(r[0], 34f * dp, y + 6f * dp, txt)
+            txt.textSize = 15f * sp
+            txt.color = Color.WHITE
+            c.drawText(r[1], 66f * dp, y + 4f * dp, txt)
+            txt.textSize = 11f * sp
             txt.color = 0xFF9DC3B3.toInt()
-            c.drawText(r[1], cx, y + 20f * sp, txt)
-            y += 74f * sp
+            c.drawText(r[2], 190f * dp, y + 4f * dp, txt)
+            y += 30f * dp
         }
 
+        // walls
+        y += 10f * dp
+        txt.textSize = 14f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("SPECIAL WALLS", 26f * dp, y, txt)
+        y += 26f * dp
+        val walls = arrayOf(
+            arrayOf("SUPER FAST!", "the wall rushes at you"),
+            arrayOf("GAP MOVES!", "the gap jumps to a new spot"),
+            arrayOf("INVERT!", "controls are flipped for a few walls")
+        )
+        for (r in walls) {
+            txt.textSize = 15f * sp
+            txt.color = 0xFFA78BFA.toInt()
+            c.drawText(r[0], 34f * dp, y, txt)
+            txt.textSize = 11f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText(r[1], 190f * dp, y, txt)
+            y += 26f * dp
+        }
+
+        // powers
+        y += 10f * dp
+        txt.textSize = 14f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText("POWERS (ENDLESS)", 26f * dp, y, txt)
+        y += 24f * dp
+        txt.textSize = 11f * sp
+        txt.color = 0xFF9DC3B3.toInt()
+        c.drawText("50 clean walls = charge full -> double tap to use", 26f * dp, y, txt)
+        y += 24f * dp
+        for (i in 0..4) {
+            drawIcon(c, powerIconName(i), 40f * dp, y - 2f * dp, 26f * dp)
+            txt.textSize = 14f * sp
+            txt.color = Color.WHITE
+            c.drawText(PWR_NAMES[i], 62f * dp, y, txt)
+            txt.textSize = 11f * sp
+            txt.color = 0xFF9DC3B3.toInt()
+            c.drawText(POWER_DESCS[i], 190f * dp, y, txt)
+            y += 26f * dp
+        }
+
+        txt.textSize = 11f * sp
+        txt.color = 0xFF7FA596.toInt()
+        c.drawText("1 hit is ok - 2 hits within 10s reset the charge", 26f * dp, y + 6f * dp, txt)
+        c.drawText("in ENDLESS you have 10 hearts", 26f * dp, y + 24f * dp, txt)
+
         drawTopBack(c, backBtn)
+    }
+
+    private fun drawConfirmOverlay(c: Canvas) {
+        if (confirmKind == 0) return
+        fill.color = 0xE6080C18.toInt()
+        c.drawRect(0f, 0f, cw, chh, fill)
+        rect.set(cw * 0.08f, chh * 0.34f, cw * 0.92f, chh * 0.64f)
+        fill.color = 0xFF141B3C.toInt()
+        c.drawRoundRect(rect, 24f * dp, 24f * dp, fill)
+        stroke.color = 0xFFFFD23F.toInt()
+        stroke.strokeWidth = 1.6f * dp
+        c.drawRoundRect(rect, 24f * dp, 24f * dp, stroke)
+        val title = when (confirmKind) {
+            1 -> "RESTART LEVEL?"
+            2 -> "GO HOME?"
+            3 -> "CLEAR ALL DATA?"
+            else -> "END RUN?"
+        }
+        val sub = when (confirmKind) {
+            3 -> "all saved run data will be deleted"
+            else -> "current run will be lost"
+        }
+        txt.textAlign = Paint.Align.CENTER
+        txt.textSize = 22f * sp
+        txt.color = 0xFFFFD23F.toInt()
+        c.drawText(title, cx, rect.top + 56f * dp, txt)
+        txt.textSize = 14f * sp
+        txt.color = 0xFFB8D6C8.toInt()
+        c.drawText(sub, cx, rect.top + 96f * dp, txt)
+        val bw2 = (rect.width() - 60f * dp) / 2f
+        confirmYes.set(rect.left + 20f * dp, rect.bottom - 62f * dp, rect.left + 20f * dp + bw2, rect.bottom - 18f * dp)
+        confirmNo.set(rect.right - 20f * dp - bw2, rect.bottom - 62f * dp, rect.right - 20f * dp, rect.bottom - 18f * dp)
+        fill.color = 0xFFFFD23F.toInt()
+        c.drawRoundRect(confirmYes, 14f * dp, 14f * dp, fill)
+        fill.color = 0x22FFFFFF
+        c.drawRoundRect(confirmNo, 14f * dp, 14f * dp, fill)
+        txt.textSize = 16f * sp
+        txt.color = 0xFF04211C.toInt()
+        c.drawText("YES", confirmYes.centerX(), confirmYes.centerY() + 6f * sp, txt)
+        txt.color = Color.WHITE
+        c.drawText("CANCEL", confirmNo.centerX(), confirmNo.centerY() + 6f * sp, txt)
     }
 
     private fun drawPause(c: Canvas) {
@@ -3212,6 +3408,8 @@ class GameView(context: Context) : View(context) {
         txt.color = Color.WHITE
         c.drawText("HOME", cx, homeBtn.centerY() + 6f * sp, txt)
         drawIcon(c, "icons/home.gif", homeBtn.left + 40f * dp, homeBtn.centerY(), 30f * dp)
+
+        drawConfirmOverlay(c)
     }
 
     private fun drawReady(c: Canvas) {
@@ -3724,21 +3922,36 @@ class GameView(context: Context) : View(context) {
             val isCur = i == cur
             val stars = prefs.getInt("lvl_stars_" + i, 0)
 
-            val iconName = when {
-                isCur -> "levels/current.webp"
-                done -> "levels/done_" + stars.coerceIn(0, 3) + "star.png"
-                (i + 1) % 10 == 0 -> "levels/boss.png"
-                else -> "levels/done_0star.png"
+            // played = blue, not played = gray, current = yellow outline
+            fill.color = when {
+                isCur -> 0xFF1F4DFF.toInt()
+                done -> 0xFF2E5BFF.toInt()
+                else -> 0xFF262D45.toInt()
             }
-            drawIcon(c, iconName, r.centerX(), r.centerY(), min(r.width(), r.height()) * 0.98f)
+            c.drawRoundRect(r, 14f * dp, 14f * dp, fill)
+            stroke.color = when {
+                isCur -> 0xFFFFD23F.toInt()
+                done -> 0xFF7FA8FF.toInt()
+                else -> 0xFF3C4666.toInt()
+            }
+            stroke.strokeWidth = if (isCur) 2.4f * dp else 1.4f * dp
+            c.drawRoundRect(r, 14f * dp, 14f * dp, stroke)
 
             txt.textAlign = Paint.Align.CENTER
             txt.textSize = 24f * sp
-            txt.color = if (isCur) 0xFF141B3C.toInt() else Color.WHITE
+            txt.color = when {
+                done || isCur -> Color.WHITE
+                else -> 0xFF6B7699.toInt()
+            }
             c.drawText((i + 1).toString(), r.centerX(), r.centerY() - 4f * dp, txt)
             if (isCur) {
-                txt.textSize = 11f * sp
+                txt.textSize = 10f * sp
+                txt.color = 0xFFFFD23F.toInt()
                 c.drawText("PLAY", r.centerX(), r.centerY() + 14f * dp, txt)
+            } else if (done) {
+                txt.textSize = 9f * sp
+                txt.color = 0xFF9DB6FF.toInt()
+                c.drawText(stars.toString() + " \u2605", r.centerX(), r.centerY() + 14f * dp, txt)
             }
         }
 
@@ -3751,6 +3964,9 @@ class GameView(context: Context) : View(context) {
 
         fill.color = if (levelPage > 0) 0xFF1B2850.toInt() else 0xFF141E38.toInt()
         c.drawRoundRect(prevBtn, 14f * dp, 14f * dp, fill)
+        stroke.color = if (levelPage > 0) 0xFF5EEAD4.toInt() else 0x33FFFFFF
+        stroke.strokeWidth = 1.6f * dp
+        c.drawRoundRect(prevBtn, 14f * dp, 14f * dp, stroke)
         txt.textAlign = Paint.Align.CENTER
         txt.textSize = 22f * sp
         txt.color = if (levelPage > 0) Color.WHITE else 0x44FFFFFF
@@ -3758,6 +3974,9 @@ class GameView(context: Context) : View(context) {
 
         fill.color = if (levelPage < LEVEL_PAGES - 1) 0xFF1B2850.toInt() else 0xFF141E38.toInt()
         c.drawRoundRect(nextPageBtn, 14f * dp, 14f * dp, fill)
+        stroke.color = if (levelPage < LEVEL_PAGES - 1) 0xFF5EEAD4.toInt() else 0x33FFFFFF
+        stroke.strokeWidth = 1.6f * dp
+        c.drawRoundRect(nextPageBtn, 14f * dp, 14f * dp, stroke)
         txt.color = if (levelPage < LEVEL_PAGES - 1) Color.WHITE else 0x44FFFFFF
         c.drawText("\u2192", nextPageBtn.centerX(), nextPageBtn.centerY() + 8f * sp, txt)
 
@@ -3838,7 +4057,15 @@ class GameView(context: Context) : View(context) {
                         prefs.edit().putBoolean("data", dataOn).apply()
                         sfx.tick(); return true
                     }
+                    if (confirmKind != 0) {
+                        if (confirmYes.contains(x, y)) {
+                            confirmKind = 0; sfx.tick(); clearRunData(); return true
+                        }
+                        if (confirmNo.contains(x, y)) { confirmKind = 0; sfx.tick(); return true }
+                        return true
+                    }
                     if (exportBtn.contains(x, y)) { sfx.tick(); onExportData?.invoke(); return true }
+                    if (clearBtn.contains(x, y)) { sfx.tick(); confirmKind = 3; return true }
                     if (sensLow.contains(x, y)) { sensLevel = 0; prefs.edit().putInt("sens", 0).apply(); sfx.tick(); return true }
                     if (sensMed.contains(x, y)) { sensLevel = 1; prefs.edit().putInt("sens", 1).apply(); sfx.tick(); return true }
                     if (sensHigh.contains(x, y)) { sensLevel = 2; prefs.edit().putInt("sens", 2).apply(); sfx.tick(); return true }
@@ -3951,6 +4178,19 @@ class GameView(context: Context) : View(context) {
                     }
                 }
                 PHASE_PAUSE -> {
+                    if (confirmKind != 0) {
+                        if (confirmYes.contains(x, y)) {
+                            val k = confirmKind; confirmKind = 0; sfx.tick()
+                            when (k) {
+                                1 -> { sfx.resumeMusic(); startLevel(levelIndex) }
+                                2 -> { sfx.resumeMusic(); setPhase(PHASE_HOME) }
+                                else -> finishEndless()
+                            }
+                            return true
+                        }
+                        if (confirmNo.contains(x, y)) { confirmKind = 0; sfx.tick(); return true }
+                        return true
+                    }
                     if (resumeBtn.contains(x, y)) {
                         sfx.tick()
                         if (breakMode) {
@@ -3971,9 +4211,9 @@ class GameView(context: Context) : View(context) {
                         onStart?.invoke()
                         return true
                     }
-                    if (endless && endRunBtn.contains(x, y)) { sfx.tick(); finishEndless(); return true }
-                    if (!endless && restartBtn.contains(x, y)) { sfx.tick(); sfx.resumeMusic(); startLevel(levelIndex); return true }
-                    if (homeBtn.contains(x, y)) { sfx.tick(); sfx.resumeMusic(); setPhase(PHASE_HOME); return true }
+                    if (endless && endRunBtn.contains(x, y)) { sfx.tick(); confirmKind = 4; return true }
+                    if (!endless && restartBtn.contains(x, y)) { sfx.tick(); confirmKind = 1; return true }
+                    if (homeBtn.contains(x, y)) { sfx.tick(); confirmKind = 2; return true }
                 }
                 PHASE_OVER -> {
                     if (shareOpen) {
@@ -4024,7 +4264,7 @@ class GameView(context: Context) : View(context) {
             PHASE_HOWTO, PHASE_SETTINGS, PHASE_SOON, PHASE_MODE -> { setPhase(PHASE_HOME); return true }
             PHASE_VIDEO -> { setPhase(PHASE_SETTINGS); return true }
             PHASE_POWERS -> { setPhase(PHASE_HOME); return true }
-            PHASE_LEVELS -> { setPhase(PHASE_MODE); return true }
+            PHASE_LEVELS -> { setPhase(PHASE_HOME); return true }
             PHASE_CALIB, PHASE_SCAN -> { setPhase(PHASE_HOME); return true }
             PHASE_PLAY -> { sfx.pauseMusic(); setPhase(PHASE_PAUSE); return true }
             PHASE_PAUSE -> { sfx.resumeMusic(); lastFaceAt = now; beginScan(1); return true }
