@@ -114,7 +114,9 @@ class MainActivity : ComponentActivity() {
                     gameView.scene3D = null
                 }
             }
-            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { }
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                scene3D?.resize(w, h)
+            }
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                 try { scene3D?.release() } catch (t: Throwable) { }
                 scene3D = null

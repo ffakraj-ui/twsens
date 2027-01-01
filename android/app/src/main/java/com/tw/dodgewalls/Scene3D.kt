@@ -12,6 +12,7 @@ import com.google.android.filament.Renderer
 import com.google.android.filament.Scene
 import com.google.android.filament.SwapChain
 import com.google.android.filament.View
+import com.google.android.filament.Viewport
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.FilamentInstance
@@ -78,6 +79,8 @@ class Scene3D(private val ctx: Context) {
             val v = e.createView()
             view = v
             v.scene = sc
+            // viewport set karna zaroori hai (warna view ka size 0x0 rehta hai)
+            v.viewport = Viewport(0, 0, surfaceW, surfaceH)
 
             cameraEntity = EntityManager.get().create()
             val cam = e.createCamera(cameraEntity)
@@ -209,6 +212,12 @@ class Scene3D(private val ctx: Context) {
         }
     }
 
+    fun resize(w: Int, h: Int) {
+        surfaceW = maxOf(1, w)
+        surfaceH = maxOf(1, h)
+        try { view?.viewport = Viewport(0, 0, surfaceW, surfaceH) } catch (t: Throwable) { }
+    }
+
     /** camera: game coords (y down) -> Filament (y up) */
     fun setCamera(x: Float, yUp: Float, z: Float, roll: Float, fovDeg: Float) {
         val e = engine ?: return
@@ -223,9 +232,11 @@ class Scene3D(private val ctx: Context) {
             val c = kotlin.math.cos(roll.toDouble()).toFloat()
             val s = kotlin.math.sin(roll.toDouble()).toFloat()
             // camera looks along +Z: local -Z = +Z  => local +Z = -Z
+            // right-handed basis: camera +Z ki taraf dekhta hai (local -Z = world +Z)
+            // right = (-cos, sin, 0), up = (sin, cos, 0), back = (0, 0, -1)
             val m = floatArrayOf(
-                c, s, 0f, 0f,        // right
-                -s, c, 0f, 0f,       // up
+                -c, s, 0f, 0f,       // right
+                s, c, 0f, 0f,        // up
                 0f, 0f, -1f, 0f,     // back
                 x, yUp, z, 1f        // position
             )
