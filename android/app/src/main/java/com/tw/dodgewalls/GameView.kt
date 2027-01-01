@@ -1816,7 +1816,7 @@ class GameView(context: Context) : View(context) {
         }
         for (i in 0 until count) {
             val it = items[i]
-            if (it.wall == null) drawRing(c, it.d) else drawWall(c, it.wall!!, it.d)
+            if (it.wall == null) { if (!scene3DActive) drawRing(c, it.d) } else drawWall(c, it.wall!!, it.d)
         }
 
         c.restore()

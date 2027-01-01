@@ -108,7 +108,7 @@ class Scene3D(private val ctx: Context) {
 
             val co = Renderer.ClearOptions()
             co.clear = true
-            co.clearColor = doubleArrayOf(0.012, 0.07, 0.05, 1.0)
+            co.clearColor = doubleArrayOf(0.004, 0.018, 0.014, 1.0)
             renderer!!.setClearOptions(co)
 
             step = "ambient"
@@ -223,6 +223,7 @@ class Scene3D(private val ctx: Context) {
         val e = engine ?: return
         val cam = camera ?: return
         try {
+            cam.setExposure(1.0f)
             cam.setProjection(
                 fovDeg.toDouble(),
                 surfaceW.toDouble() / surfaceH.toDouble(),
