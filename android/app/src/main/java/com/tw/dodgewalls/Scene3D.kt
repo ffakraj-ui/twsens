@@ -236,9 +236,17 @@ class Scene3D(private val ctx: Context) {
             val rough = raw.float
             // unlit material: tint = base color + emissive
             val k = if (tex >= 0) 1f else 22f
-            val baseR = if (tex >= 0) 1f else bcf[0] * k
-            val baseG = if (tex >= 0) 1f else bcf[1] * k
-            val baseB = if (tex >= 0) 1f else bcf[2] * k
+            val gk = if (tex >= 0) 0.15f else 1f
+            val baseR = if (tex >= 0) 1f + em[0] * gk else bcf[0] * k
+            val baseG = if (tex >= 0) 1f + em[1] * gk else bcf[1] * k
+            val baseB = if (tex >= 0) 1f + em[2] * gk else bcf[2] * k
+            if (tex >= 0) {
+                matTint[i][0] = baseR.coerceIn(0f, 1.6f)
+                matTint[i][1] = baseG.coerceIn(0f, 1.6f)
+                matTint[i][2] = baseB.coerceIn(0f, 1.6f)
+                matTint[i][3] = 1f
+                continue
+            }
             matTint[i][0] = (baseR + em[0]).coerceIn(0f, 2.5f)
             matTint[i][1] = (baseG + em[1]).coerceIn(0f, 2.5f)
             matTint[i][2] = (baseB + em[2]).coerceIn(0f, 2.5f)
@@ -410,10 +418,10 @@ class Scene3D(private val ctx: Context) {
             )
             val c = kotlin.math.cos(roll.toDouble()).toFloat()
             val s = kotlin.math.sin(roll.toDouble()).toFloat()
-            // right-handed, camera looks along +Z (local -Z = world +Z)
+            // camera looks along +Z; right = world +X (2D ke saath match: left/right sahi)
             val m = floatArrayOf(
-                -c, s, 0f, 0f,
-                s, c, 0f, 0f,
+                c, s, 0f, 0f,
+                -s, c, 0f, 0f,
                 0f, 0f, -1f, 0f,
                 x, yUp, z, 1f
             )
