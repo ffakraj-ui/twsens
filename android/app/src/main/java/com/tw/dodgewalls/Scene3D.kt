@@ -133,7 +133,7 @@ class Scene3D(private val ctx: Context) {
             // neon strips ka glow
             val bo = v.bloomOptions
             bo.enabled = true
-            bo.strength = 0.22f
+            bo.strength = 0.08f
             bo.threshold = true
             v.bloomOptions = bo
 
