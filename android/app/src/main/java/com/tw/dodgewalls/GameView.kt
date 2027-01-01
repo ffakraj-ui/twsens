@@ -414,6 +414,7 @@ class GameView(context: Context) : View(context) {
     var scene3D: Scene3D? = null            // Filament 3D scene (null = 2D fallback)
     private var scene3DActive = false
     private var captureMode = false
+    private var lastTileCount = 0
     private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
 
@@ -1660,7 +1661,8 @@ class GameView(context: Context) : View(context) {
                     }
                 }
             }
-            while (ti < Scene3D.MAX_TILES) { s3.hideTile(ti); ti++ }
+            while (lastTileCount > ti) { lastTileCount--; s3.hideTile(lastTileCount) }
+            lastTileCount = ti
 
             s3.render(System.nanoTime())
         } catch (t: Throwable) { }
@@ -1677,7 +1679,7 @@ class GameView(context: Context) : View(context) {
         if (t - recFrameAt < 1000.0 / VideoRecorder.FPS - 4.0) return
         recFrameAt = t
         try {
-            val w = 540
+            val w = 432
             val h = ((w * chh / cw).toInt() / 2) * 2
             if (h < 100) return
             var bmp = recGameBmp
