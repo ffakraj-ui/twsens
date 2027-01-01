@@ -136,7 +136,33 @@ class Sfx {
             try { track.stop() } catch (e: Exception) { }
             try { track.reloadStaticData() } catch (e: Exception) { }
             track.setVolume(volume)
-            track.play()
+            try {
+                track.play()
+            } catch (e: Exception) {
+                // purana track kharab ho gaya -> naya banao aur ek baar phir try karo
+                try { trackCache.remove(buf); try { track.release() } catch (e2: Exception) { } } catch (e2: Exception) { }
+                val nt = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(buf.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                nt.write(buf, 0, buf.size)
+                nt.setVolume(volume)
+                nt.play()
+                trackCache[buf] = nt
+            }
         } catch (e: Exception) { /* sound is a nice-to-have */ }
     }
 
