@@ -414,7 +414,7 @@ class GameView(context: Context) : View(context) {
     var scene3D: Scene3D? = null            // Filament 3D scene (null = 2D fallback)
     private var scene3DActive = false
     private var captureMode = false
-    private var lastTileCount = 0
+    private var lastTileCount = Scene3D.MAX_TILES
     private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
 
