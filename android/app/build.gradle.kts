@@ -52,6 +52,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
-    implementation("com.google.android.filament:filament-android:1.82.0")
-    implementation("com.google.android.filament:gltfio-android:1.82.0")
+    implementation("com.google.android.filament:filament-android:1.75.0")
+    implementation("com.google.android.filament:gltfio-android:1.75.0")
 }
