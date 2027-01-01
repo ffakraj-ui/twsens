@@ -28,6 +28,9 @@ class Scene3D(private val ctx: Context) {
     var ready = false
         private set
 
+    val wallRootCount: Int get() = wallRoots.size
+    val corridorRootCount: Int get() = corridorRoots.size
+
     private var engine: Engine? = null
     private var renderer: Renderer? = null
     private var swapChain: SwapChain? = null

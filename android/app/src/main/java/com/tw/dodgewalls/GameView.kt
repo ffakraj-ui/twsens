@@ -413,6 +413,7 @@ class GameView(context: Context) : View(context) {
     var onScanMode: ((Boolean) -> Unit)? = null
     var scene3D: Scene3D? = null            // Filament 3D scene (null = 2D fallback)
     private var scene3DActive = false
+    private var dbg3D = ""
     private var captureMode = false
     private val hitTimes = ArrayList<Double>()
     private var powerSpeedMul = 1f
@@ -1659,6 +1660,7 @@ class GameView(context: Context) : View(context) {
             }
             while (ti < Scene3D.MAX_TILES) { s3.hideTile(ti); ti++ }
 
+            dbg3D = "3D tiles=$ti roots=${s3.wallRootCount} corr=${s3.corridorRootCount} camZ=" + (camZ * 10).toInt() / 10f
             s3.render(System.nanoTime())
         } catch (t: Throwable) { }
     }
@@ -1761,6 +1763,12 @@ class GameView(context: Context) : View(context) {
         c.rotate(Math.toDegrees(roll.toDouble()).toFloat(), cx, cy)
 
         if (!scene3DActive) drawCorridor(c)
+        if (scene3DActive && dbg3D.isNotEmpty()) {
+            txt.textAlign = Paint.Align.LEFT
+            txt.textSize = 10f * sp
+            txt.color = 0xFFFFD23F.toInt()
+            c.drawText(dbg3D, 14f * dp, chh - 16f * dp, txt)
+        }
         if (!scene3DActive && Scene3D.lastError.isNotEmpty()) {
             txt.textAlign = Paint.Align.CENTER
             txt.textSize = 9f * sp
