@@ -235,9 +235,10 @@ class Scene3D(private val ctx: Context) {
             val metal = raw.float
             val rough = raw.float
             // flat tint (bin me pehle se texture ka average color + emissive bhara hai)
-            matTint[i][0] = (bcf[0] + em[0]).coerceIn(0f, 2.5f)
-            matTint[i][1] = (bcf[1] + em[1]).coerceIn(0f, 2.5f)
-            matTint[i][2] = (bcf[2] + em[2]).coerceIn(0f, 2.5f)
+            val dim = 0.32f
+            matTint[i][0] = (bcf[0] + em[0]).coerceIn(0f, 2.5f) * dim
+            matTint[i][1] = (bcf[1] + em[1]).coerceIn(0f, 2.5f) * dim
+            matTint[i][2] = (bcf[2] + em[2]).coerceIn(0f, 2.5f) * dim
             matTint[i][3] = 1f
         }
 

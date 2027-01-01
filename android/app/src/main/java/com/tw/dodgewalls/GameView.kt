@@ -2363,6 +2363,8 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawWall(c: Canvas, w: Wall, d: Float) {
+        // 3D mode me sirf sabse najdeek wale wall ka gap frame (peeche wale walls ke outlines nahi)
+        if (scene3DActive && w !== nearestWall) return
         val g = gapRectNow(w)
         val g2: FloatArray? = if (w.gap == GAP_DUAL) gapRect(w.altGap) else null
         val good = (w === nearestWall) && !w.resolved && passes(w)
