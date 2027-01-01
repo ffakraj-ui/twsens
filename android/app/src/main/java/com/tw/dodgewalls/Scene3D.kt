@@ -115,13 +115,13 @@ class Scene3D(private val ctx: Context) {
 
             val co = Renderer.ClearOptions()
             co.clear = true
-            co.clearColor = doubleArrayOf(0.004, 0.018, 0.014, 1.0)
+            co.clearColor = floatArrayOf(0.004f, 0.018f, 0.014f, 1.0f)
             renderer!!.setClearOptions(co)
 
             step = "material"
             val matBytes = readAsset("tw_panel.filamat")
             if (matBytes == null) { lastError = "filamat missing"; return false }
-            val mat = Material.Builder().payload(matBytes).build(e)
+            val mat = Material.Builder().payload(matBytes, matBytes.remaining()).build(e)
             material = mat
 
             step = "textures"
@@ -139,7 +139,7 @@ class Scene3D(private val ctx: Context) {
 
             step = "instances"
             val sampler = TextureSampler(
-                TextureSampler.Mag.LINEAR, TextureSampler.Min.LINEAR,
+                TextureSampler.MagFilter.LINEAR, TextureSampler.MinFilter.LINEAR,
                 TextureSampler.WrapMode.REPEAT
             )
             fun mk(mi: MaterialInstance, md: Model, m: Int) {

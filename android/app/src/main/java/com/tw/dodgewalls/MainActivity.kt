@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         scene3D = null
                         gameView.scene3D = null
-                        Log.w(TAG, "3D init failed: " + s3.lastError)
+                        Log.w(TAG, "3D init failed: " + Scene3D.lastError)
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "3D scene init failed", t)
