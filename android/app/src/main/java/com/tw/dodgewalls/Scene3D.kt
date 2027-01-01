@@ -235,10 +235,10 @@ class Scene3D(private val ctx: Context) {
             val metal = raw.float
             val rough = raw.float
             // flat tint (bin me pehle se texture ka average color + emissive bhara hai)
-            val dim = 0.32f
-            matTint[i][0] = (bcf[0] + em[0]).coerceIn(0f, 2.5f) * dim
-            matTint[i][1] = (bcf[1] + em[1]).coerceIn(0f, 2.5f) * dim
-            matTint[i][2] = (bcf[2] + em[2]).coerceIn(0f, 2.5f) * dim
+            // tint sirf multiplier hai (color vertex me baked hai)
+            matTint[i][0] = (bcf[0] + em[0]).coerceIn(0f, 1.5f)
+            matTint[i][1] = (bcf[1] + em[1]).coerceIn(0f, 1.5f)
+            matTint[i][2] = (bcf[2] + em[2]).coerceIn(0f, 1.5f)
             matTint[i][3] = 1f
         }
 
@@ -252,16 +252,30 @@ class Scene3D(private val ctx: Context) {
             val pos = FloatArray(vc * 3); for (k in pos.indices) pos[k] = raw.float
             for (k in 0 until vc * 3) raw.float    // normals (unlit me zaroorat nahi)
             val uv = FloatArray(vc * 2); for (k in uv.indices) uv[k] = raw.float
+            val col = FloatArray(vc * 3); for (k in col.indices) col[k] = raw.float
             val idx = IntArray(ic); for (k in idx.indices) idx[k] = raw.int
+
+            // vertex color -> UBYTE4 (normalized)
+            val cb = ByteBuffer.allocateDirect(vc * 4)
+            for (k in 0 until vc) {
+                cb.put((col[k * 3] * 255f).toInt().coerceIn(0, 255).toByte())
+                cb.put((col[k * 3 + 1] * 255f).toInt().coerceIn(0, 255).toByte())
+                cb.put((col[k * 3 + 2] * 255f).toInt().coerceIn(0, 255).toByte())
+                cb.put(255.toByte())
+            }
+            cb.position(0)
 
             val vb = VertexBuffer.Builder()
                 .vertexCount(vc)
-                .bufferCount(2)
+                .bufferCount(3)
                 .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
                 .attribute(VertexBuffer.VertexAttribute.UV0, 1, VertexBuffer.AttributeType.FLOAT2, 0, 8)
+                .attribute(VertexBuffer.VertexAttribute.COLOR, 2, VertexBuffer.AttributeType.UBYTE4, 0, 4)
+                .normalized(VertexBuffer.VertexAttribute.COLOR)
                 .build(e)
             vb.setBufferAt(e, 0, floatBuf(pos))
             vb.setBufferAt(e, 1, floatBuf(uv))
+            vb.setBufferAt(e, 2, cb)
 
             val ib = IndexBuffer.Builder()
                 .indexCount(ic)
