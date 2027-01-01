@@ -1516,7 +1516,7 @@ class GameView(context: Context) : View(context) {
         cw = w.toFloat()
         chh = h.toFloat()
         cx = cw / 2f
-        cy = chh * 0.46f
+        cy = chh * 0.5f
         focal = chh * 0.42f
         focalNow = focal
         bgShader = RadialGradient(
