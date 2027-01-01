@@ -1651,7 +1651,8 @@ class GameView(context: Context) : View(context) {
                         if (inRect(g, tcx, tcy)) continue
                         if (g2 != null && inRect(g2, tcx, tcy)) continue
                         if (ti >= Scene3D.MAX_TILES) break
-                        s3.setTile(ti, tcx, -(y0 + y1) / 2f, w.worldZ, CW3, CH3)
+                        // tile model ka pivot neeche hai (y 0..1) -> centre ke liye aadha tile neeche
+                        s3.setTile(ti, tcx, -(y0 + y1) / 2f - CH3 / 2f, w.worldZ, CW3, CH3)
                         ti++
                     }
                 }
