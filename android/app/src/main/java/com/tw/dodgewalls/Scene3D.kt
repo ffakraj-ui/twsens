@@ -74,24 +74,27 @@ class Scene3D(private val ctx: Context) {
             v.camera = cam
 
             // lights: ek key light upar se, ek fill neeche se
-            val key = LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            val em = EntityManager.get()
+            val keyEntity = em.create()
+            LightManager.Builder(LightManager.Type.DIRECTIONAL)
                 .color(0.85f, 0.92f, 1f)
                 .intensity(70000f)
                 .direction(-0.35f, -0.75f, 0.55f)
                 .castShadows(false)
-                .build(e, EntityManager.get().create())
-            sc.addEntity(key)
-            val fill = LightManager.Builder(LightManager.Type.DIRECTIONAL)
+                .build(e, keyEntity)
+            sc.addEntity(keyEntity)
+            val fillEntity = em.create()
+            LightManager.Builder(LightManager.Type.DIRECTIONAL)
                 .color(0.45f, 0.7f, 0.8f)
                 .intensity(30000f)
                 .direction(0.25f, 0.5f, -0.8f)
                 .castShadows(false)
-                .build(e, EntityManager.get().create())
-            sc.addEntity(fill)
+                .build(e, fillEntity)
+            sc.addEntity(fillEntity)
 
             val co = Renderer.ClearOptions()
             co.clear = true
-            co.clearColor = floatArrayOf(0.012f, 0.07f, 0.05f, 1f)
+            co.clearColor = doubleArrayOf(0.012, 0.07, 0.05, 1.0)
             renderer!!.setClearOptions(co)
 
             val prov = UbershaderProvider(e)
