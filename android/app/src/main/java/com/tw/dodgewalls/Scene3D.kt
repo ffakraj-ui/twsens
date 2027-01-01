@@ -132,6 +132,7 @@ class Scene3D(private val ctx: Context) {
             v.bloomOptions = bo
 
             step = "gltfio"
+            try { com.google.android.filament.gltfio.Gltfio.init() } catch (t: Throwable) { }
             val prov = UbershaderProvider(e)
             provider = prov
             val al = AssetLoader(e, prov, EntityManager.get())
