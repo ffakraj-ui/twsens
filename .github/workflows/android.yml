@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main, ui-v2-styles ]
+    branches: [ main, dev ]
     paths:
       - 'android/**'
       - '.github/workflows/android.yml'

@@ -3,10 +3,6 @@ package com.tw.dodgewalls
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
 import android.util.Log
 import android.view.Surface
 import com.google.android.filament.Box
@@ -58,7 +54,8 @@ class Scene3D(private val ctx: Context) {
         val ib: IndexBuffer,
         val indexCount: Int,
         val matId: Int,
-        val tx: Float, val ty: Float, val tz: Float
+        val tx: Float, val ty: Float, val tz: Float,
+        val col: FloatArray
     )
 
     private class Model(
@@ -302,7 +299,7 @@ class Scene3D(private val ctx: Context) {
                 .build(e)
             ib.setBuffer(e, intBuf(idx))
 
-            parts.add(Part(vb, ib, ic, matId, tx, ty, tz))
+            parts.add(Part(vb, ib, ic, matId, tx, ty, tz, col))
         }
 
         return Model(parts, matCount, matTint, matTex)
@@ -420,28 +417,37 @@ class Scene3D(private val ctx: Context) {
 
     // ---------------------------------------------------------------- style
 
-    /** hue shift a bitmap (0 = original) */
-    private fun hueShift(src: Bitmap, deg: Float): Bitmap {
-        if (deg == 0f) return src
+    /** hue-rotate one RGB colour (degrees, 0 = unchanged) */
+    private fun hueRotate(r: Float, g: Float, b: Float, deg: Float, out: FloatArray) {
         val rad = Math.toRadians(deg.toDouble())
         val c = Math.cos(rad).toFloat()
-        val s = Math.sin(rad).toFloat()
-        val m = floatArrayOf(
-            0.213f + c * 0.787f - s * 0.213f, 0.715f - c * 0.715f - s * 0.715f, 0.072f - c * 0.072f + s * 0.928f, 0f, 0f,
-            0.213f - c * 0.213f + s * 0.143f, 0.715f + c * 0.285f + s * 0.140f, 0.072f - c * 0.072f - s * 0.283f, 0f, 0f,
-            0.213f - c * 0.213f - s * 0.787f, 0.715f - c * 0.715f + s * 0.715f, 0.072f + c * 0.928f + s * 0.072f, 0f, 0f,
-            0f, 0f, 0f, 1f, 0f
-        )
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(out)
-        val p = Paint()
-        p.colorFilter = ColorMatrixColorFilter(ColorMatrix(m))
-        cv.drawBitmap(src, 0f, 0f, p)
-        return out
+        val sn = Math.sin(rad).toFloat()
+        out[0] = (0.213f + c * 0.787f - sn * 0.213f) * r + (0.715f - c * 0.715f - sn * 0.715f) * g + (0.072f - c * 0.072f + sn * 0.928f) * b
+        out[1] = (0.213f - c * 0.213f + sn * 0.143f) * r + (0.715f + c * 0.285f + sn * 0.140f) * g + (0.072f - c * 0.072f - sn * 0.283f) * b
+        out[2] = (0.213f - c * 0.213f - sn * 0.787f) * r + (0.715f - c * 0.715f + sn * 0.715f) * g + (0.072f + c * 0.928f + sn * 0.072f) * b
+    }
+
+    /** re-upload one part's vertex colours with a hue shift (the colour lives in the vertex data) */
+    private fun applyPartHue(e: Engine, p: Part, deg: Float) {
+        val vc = p.col.size / 3
+        val cb = ByteBuffer.allocateDirect(vc * 4)
+        val tmp = FloatArray(3)
+        for (k in 0 until vc) {
+            val r = p.col[k * 3]
+            val g = p.col[k * 3 + 1]
+            val b = p.col[k * 3 + 2]
+            if (deg == 0f) { tmp[0] = r; tmp[1] = g; tmp[2] = b } else hueRotate(r, g, b, deg, tmp)
+            cb.put((tmp[0].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            cb.put((tmp[1].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            cb.put((tmp[2].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            cb.put(255.toByte())
+        }
+        cb.position(0)
+        p.vb.setBufferAt(e, 2, cb)
     }
 
     /**
-     * style: hue shift (degrees) for the corridor and the wall textures, colour multipliers,
+     * style: hue shift (degrees) of the corridor and wall vertex colours, colour multipliers
      * and the background clear colour. Called when the player picks a style.
      */
     fun setStyle(corrHue: Float, wallHue: Float, corrTint: FloatArray, wallTint: FloatArray, clear: FloatArray) {
@@ -450,40 +456,26 @@ class Scene3D(private val ctx: Context) {
         val e = engine
         if (e != null && ready) {
             try {
-                val newCorr = ArrayList<Texture>()
-                val newWall = ArrayList<Texture>()
-                for (b in corrBmp) newCorr.add(textureFrom(e, hueShift(b, corrHue)))
-                for (b in wallBmp) newWall.add(textureFrom(e, hueShift(b, wallHue)))
-
                 val cm = corridorModel
                 if (cm != null) {
+                    for (p in cm.parts) applyPartHue(e, p, corrHue)
                     for (k in 0 until CORRIDOR_SEGS) {
                         for (m in 0 until cm.matCount) {
                             val mi = miCorr.getOrNull(k * cm.matCount + m) ?: continue
-                            val ti = cm.texOf[m]
-                            val t = if (ti >= 0) newCorr.getOrNull(ti) ?: whiteTex!! else whiteTex!!
-                            mi.setParameter("baseColorMap", t, texSampler)
                             setTint(mi, cm.tint[m], 1f, corrMul)
                         }
                     }
                 }
                 val wm = wallModel
                 if (wm != null) {
+                    for (p in wm.parts) applyPartHue(e, p, wallHue)
                     for (k in 0 until MAX_TILES) {
                         for (m in 0 until wm.matCount) {
                             val mi = miWall.getOrNull(k * wm.matCount + m) ?: continue
-                            val ti = wm.texOf[m]
-                            val t = if (ti >= 0) newWall.getOrNull(ti) ?: whiteTex!! else whiteTex!!
-                            mi.setParameter("baseColorMap", t, texSampler)
                             setTint(mi, wm.tint[m], 1f, wallMul)
                         }
                     }
                 }
-
-                for (t in corrTexNow) { allTextures.remove(t); try { e.destroyTexture(t) } catch (x: Throwable) { } }
-                for (t in wallTexNow) { allTextures.remove(t); try { e.destroyTexture(t) } catch (x: Throwable) { } }
-                corrTexNow.clear(); corrTexNow.addAll(newCorr)
-                wallTexNow.clear(); wallTexNow.addAll(newWall)
             } catch (t: Throwable) { }
         }
         try {
