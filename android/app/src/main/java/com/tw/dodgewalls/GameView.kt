@@ -8,6 +8,8 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.RadialGradient
 import android.graphics.Shader
@@ -162,7 +164,76 @@ class GameView(context: Context) : View(context) {
         intArrayOf(255, 95, 120)
     )
 
-    private fun ringTheme(): IntArray = SECTION_RING[curLevel()]
+    private val ringThemeCache = IntArray(3)
+    private var ringThemeKey = -1
+
+    private fun ringTheme(): IntArray {
+        val lvl = curLevel()
+        val key = lvl * 16 + styleIndex
+        if (key == ringThemeKey) return ringThemeCache
+        ringThemeKey = key
+        val base = SECTION_RING[lvl]
+        val deg = STYLE_CORR_HUE[styleIndex.coerceIn(0, 3)]
+        if (deg == 0f) {
+            ringThemeCache[0] = base[0]; ringThemeCache[1] = base[1]; ringThemeCache[2] = base[2]
+        } else {
+            val o = FloatArray(3)
+            hueRotateRgb(base[0] / 255f, base[1] / 255f, base[2] / 255f, deg, o)
+            ringThemeCache[0] = (o[0] * 255f).toInt().coerceIn(0, 255)
+            ringThemeCache[1] = (o[1] * 255f).toInt().coerceIn(0, 255)
+            ringThemeCache[2] = (o[2] * 255f).toInt().coerceIn(0, 255)
+        }
+        return ringThemeCache
+    }
+
+    // ---- style colour helpers (2D fallback follows the style too) -----------
+
+    private fun styleHue(): Float = STYLE_CORR_HUE[styleIndex.coerceIn(0, 3)]
+    private fun styleWallHue(): Float = STYLE_WALL_HUE[styleIndex.coerceIn(0, 3)]
+
+    private fun hueRotateRgb(r: Float, g: Float, b: Float, deg: Float, out: FloatArray) {
+        val rad = Math.toRadians(deg.toDouble())
+        val c = Math.cos(rad).toFloat()
+        val sn = Math.sin(rad).toFloat()
+        out[0] = (0.213f + c * 0.787f - sn * 0.213f) * r + (0.715f - c * 0.715f - sn * 0.715f) * g + (0.072f - c * 0.072f + sn * 0.928f) * b
+        out[1] = (0.213f - c * 0.213f + sn * 0.143f) * r + (0.715f + c * 0.285f + sn * 0.140f) * g + (0.072f - c * 0.072f - sn * 0.283f) * b
+        out[2] = (0.213f - c * 0.213f - sn * 0.787f) * r + (0.715f - c * 0.715f + sn * 0.715f) * g + (0.072f + c * 0.928f + sn * 0.072f) * b
+    }
+
+    private fun styleColor(col: Int, deg: Float): Int {
+        if (deg == 0f) return col
+        val o = FloatArray(3)
+        hueRotateRgb(Color.red(col) / 255f, Color.green(col) / 255f, Color.blue(col) / 255f, deg, o)
+        return Color.argb(
+            Color.alpha(col),
+            (o[0] * 255f).toInt().coerceIn(0, 255),
+            (o[1] * 255f).toInt().coerceIn(0, 255),
+            (o[2] * 255f).toInt().coerceIn(0, 255)
+        )
+    }
+
+    private fun styleBitmap(src: Bitmap?, deg: Float): Bitmap? {
+        if (src == null || deg == 0f) return src
+        val rad = Math.toRadians(deg.toDouble())
+        val c = Math.cos(rad).toFloat()
+        val sn = Math.sin(rad).toFloat()
+        val m = floatArrayOf(
+            0.213f + c * 0.787f - sn * 0.213f, 0.715f - c * 0.715f - sn * 0.715f, 0.072f - c * 0.072f + sn * 0.928f, 0f, 0f,
+            0.213f - c * 0.213f + sn * 0.143f, 0.715f + c * 0.285f + sn * 0.140f, 0.072f - c * 0.072f - sn * 0.283f, 0f, 0f,
+            0.213f - c * 0.213f - sn * 0.787f, 0.715f - c * 0.715f + sn * 0.715f, 0.072f + c * 0.928f + sn * 0.072f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        try {
+            val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(out)
+            val p = Paint()
+            p.colorFilter = ColorMatrixColorFilter(ColorMatrix(m))
+            cv.drawBitmap(src, 0f, 0f, p)
+            return out
+        } catch (t: Throwable) {
+            return src
+        }
+    }
     private val HINT_TEXT = arrayOf("LEAN LEFT", "STAY CENTER", "LEAN RIGHT", "JUMP")
     private val HINT_ARROW = arrayOf("\u2190", "\u2022", "\u2192", "\u2191")
 
@@ -1938,6 +2009,13 @@ class GameView(context: Context) : View(context) {
     private fun applyStyle() {
         val i = styleIndex.coerceIn(0, STYLE_NAMES.size - 1)
         scene3D?.setStyle(STYLE_CORR_HUE[i], STYLE_WALL_HUE[i], STYLE_CORR_TINT[i], STYLE_WALL_TINT[i], STYLE_CLEAR[i])
+        // 2D fallback: drop the cached textures so they reload with the new hue
+        corrTexTried = false
+        corrFloorTex = null
+        corrWallTex = null
+        wallTexTried = false
+        wallTexBmp = null
+        ringThemeKey = -1
     }
 
     /** deep navy menu background with a soft glow at the top */
@@ -2258,8 +2336,8 @@ class GameView(context: Context) : View(context) {
         if (corrTexTried) return
         corrTexTried = true
         try {
-            corrFloorTex = android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/corridor_floor.png"))
-            corrWallTex = android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/corridor_wall.png"))
+            corrFloorTex = styleBitmap(android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/corridor_floor.png")), styleHue())
+            corrWallTex = styleBitmap(android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/corridor_wall.png")), styleHue())
         } catch (e: Exception) { }
     }
 
@@ -2458,7 +2536,7 @@ class GameView(context: Context) : View(context) {
         if (!wallTexTried) {
             wallTexTried = true
             try {
-                wallTexBmp = android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/wall_tile.png"))
+                wallTexBmp = styleBitmap(android.graphics.BitmapFactory.decodeStream(context.assets.open("tex/wall_tile.png")), styleWallHue())
             } catch (e: Exception) { wallTexBmp = null }
         }
         return wallTexBmp
@@ -2485,15 +2563,15 @@ class GameView(context: Context) : View(context) {
             c.drawBitmap(tex, null, texRect, texPaint)
             // theme ke hisaab se halka dim
             fill.shader = null
-            fill.color = if (hit) 0xB35c0a1c.toInt() else 0x55301018.toInt()
+            fill.color = styleColor(if (hit) 0xB35c0a1c.toInt() else 0x55301018.toInt(), styleWallHue())
             c.drawRect(x, y, x + w, y + h, fill)
         } else {
             fill.shader = null
-            fill.color = if (hit) 0xFF5c0a1c.toInt() else 0xFF8d0f2e.toInt()
+            fill.color = styleColor(if (hit) 0xFF5c0a1c.toInt() else 0xFF8d0f2e.toInt(), styleWallHue())
             c.drawRect(x, y, x + w, y + h, fill)
 
             // diagonal stripes
-            stroke.color = if (hit) 0x40ff5a78 else 0x6bff6e96
+            stroke.color = styleColor(if (hit) 0x40ff5a78 else 0x6bff6e96, styleWallHue())
             stroke.strokeWidth = max(2f, h / 22f)
             val step = max(8f, h / 11f)
             var i = x - h
@@ -2734,7 +2812,7 @@ class GameView(context: Context) : View(context) {
             val nm = if (endless) (if (levelShown == 0) "ENDLESS" else SECTION_SUBS[levelShown])
                      else (if (levelShown == 0) "LEVEL " + (levelIndex + 1) else SECTION_SUBS[levelShown])
             label(c, nm, cx, youY + 34f * dp, 13f, 0xFFFFFFFF.toInt())
-            if (levelShown != 0) label(c, SECTION_SUBS[levelShown], cx, youY + 56f * dp, 21f, THEME_HEAD[levelShown])
+            if (levelShown != 0) label(c, SECTION_SUBS[levelShown], cx, youY + 56f * dp, 21f, styleColor(THEME_HEAD[levelShown], styleHue()))
         }
 
         // cue: big arrow + hint + timing bar
