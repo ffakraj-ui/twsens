@@ -85,6 +85,7 @@ class GameView(context: Context) : View(context) {
     private val PHASE_VIDEO = 12
     private val PHASE_POWERS = 13
     private val PHASE_SCAN = 14
+    private val PHASE_STYLE = 15
 
     // ---- levels: walls, gap-move walls, super-fast walls, reverse walls, allowed hits
     private class LevelSpec(val walls: Int, val moves: Int, val fast: Int, val reverse: Int, val maxHits: Int)
@@ -412,6 +413,7 @@ class GameView(context: Context) : View(context) {
     private var overAt = 0.0
     var onScanMode: ((Boolean) -> Unit)? = null
     var scene3D: Scene3D? = null            // Filament 3D scene (null = 2D fallback)
+        set(value) { field = value; applyStyle() }
     private var scene3DActive = false
     private var captureMode = false
     private var lastTileCount = Scene3D.MAX_TILES
@@ -468,6 +470,7 @@ class GameView(context: Context) : View(context) {
         recOn = prefs.getBoolean("record", false)
         micOn = prefs.getBoolean("mic", false)
         powerChoice = prefs.getInt("powerchoice", PWR_AUTO)
+        styleIndex = prefs.getInt("style", 0).coerceIn(0, STYLE_NAMES.size - 1)
         recFullEndless = prefs.getBoolean("fullendless", false)
         recWindow = prefs.getInt("window", 30)
         recorder = VideoRecorder(context)
@@ -1757,6 +1760,7 @@ class GameView(context: Context) : View(context) {
         if (phase == PHASE_MODE) { drawWithSlide(c) { drawMode(c) }; drawFade(c); return }
         if (phase == PHASE_LEVELS) { drawWithSlide(c) { drawLevels(c) }; drawFade(c); return }
         if (phase == PHASE_SOON) { drawWithSlide(c) { drawSoon(c) }; drawFade(c); return }
+        if (phase == PHASE_STYLE) { drawWithSlide(c) { drawStyle(c) }; drawFade(c); return }
         if (phase == PHASE_SPLASH) { drawSplash(c); return }
         if (phase == PHASE_OVER) { drawWithSlide(c) { drawOver(c) }; drawFade(c); return }
 
@@ -1894,6 +1898,48 @@ class GameView(context: Context) : View(context) {
     private val UI_DIM = 0xFF5C6987.toInt()
     private val UI_GOLD = 0xFFFFD23F.toInt()
     private val UI_TEAL = 0xFF5EEAD4.toInt()
+
+    // ---- styles (game look) -------------------------------------------------
+
+    private val STYLE_NAMES = arrayOf("NEON NIGHT", "LAVA", "FROST", "NEBULA")
+    private val STYLE_SUBS = arrayOf(
+        "teal neon, navy corridor, red brick",
+        "orange neon, molten wall, embers",
+        "ice blue neon, pale blue wall, snow",
+        "violet neon, purple wall, stars"
+    )
+    private val STYLE_NEON = intArrayOf(0xFF5EEAD4.toInt(), 0xFFFF7A45.toInt(), 0xFF9BE8FF.toInt(), 0xFFA78BFA.toInt())
+    private val STYLE_BRICK = intArrayOf(0xFFF2486E.toInt(), 0xFFF2603A.toInt(), 0xFF7FC0DE.toInt(), 0xFF8A4FD0.toInt())
+    private val STYLE_PREV_A = intArrayOf(0xFF16304F.toInt(), 0xFF3A1A10.toInt(), 0xFF1E3A4E.toInt(), 0xFF251A4E.toInt())
+    private val STYLE_PREV_B = intArrayOf(0xFF08121F.toInt(), 0xFF120A08.toInt(), 0xFF0A1620.toInt(), 0xFF0C0820.toInt())
+    private val STYLE_CORR_HUE = floatArrayOf(0f, -140f, 30f, 70f)
+    private val STYLE_WALL_HUE = floatArrayOf(0f, 35f, 190f, -80f)
+    private val STYLE_CORR_TINT = arrayOf(
+        floatArrayOf(1f, 1f, 1f),
+        floatArrayOf(1.10f, 0.90f, 0.75f),
+        floatArrayOf(0.88f, 1.02f, 1.12f),
+        floatArrayOf(1.02f, 0.90f, 1.15f)
+    )
+    private val STYLE_WALL_TINT = arrayOf(
+        floatArrayOf(1f, 1f, 1f),
+        floatArrayOf(1.06f, 0.94f, 0.86f),
+        floatArrayOf(0.90f, 1.00f, 1.08f),
+        floatArrayOf(1.04f, 0.90f, 1.12f)
+    )
+    private val STYLE_CLEAR = arrayOf(
+        floatArrayOf(0.004f, 0.018f, 0.014f),
+        floatArrayOf(0.022f, 0.010f, 0.006f),
+        floatArrayOf(0.006f, 0.016f, 0.024f),
+        floatArrayOf(0.014f, 0.008f, 0.028f)
+    )
+    private var styleIndex = 0
+
+    private fun styleNeon(): Int = STYLE_NEON[styleIndex.coerceIn(0, STYLE_NEON.size - 1)]
+
+    private fun applyStyle() {
+        val i = styleIndex.coerceIn(0, STYLE_NAMES.size - 1)
+        scene3D?.setStyle(STYLE_CORR_HUE[i], STYLE_WALL_HUE[i], STYLE_CORR_TINT[i], STYLE_WALL_TINT[i], STYLE_CLEAR[i])
+    }
 
     /** deep navy menu background with a soft glow at the top */
     private fun uiBg(c: Canvas) {
@@ -2622,7 +2668,7 @@ class GameView(context: Context) : View(context) {
             fill.color = 0x24FFFFFF
             rect.set(16f * dp, barY, cw - 16f * dp, barY + 5f * dp)
             c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
-            fill.shader = LinearGradient(16f * dp, barY, cw - 16f * dp, barY, UI_TEAL, UI_GOLD, Shader.TileMode.CLAMP)
+            fill.shader = LinearGradient(16f * dp, barY, cw - 16f * dp, barY, styleNeon(), UI_GOLD, Shader.TileMode.CLAMP)
             rect.set(16f * dp, barY, 16f * dp + (cw - 32f * dp) * pct, barY + 5f * dp)
             c.drawRoundRect(rect, 3f * dp, 3f * dp, fill)
             fill.shader = null
@@ -2677,7 +2723,7 @@ class GameView(context: Context) : View(context) {
         if (!cleanCapture) {
             val dir = if (reverseNow) -sideways else sideways
             val youX = cx + (dir / LEAN_TH).coerceIn(-1f, 1f) * (trackW / 2f)
-            fill.color = 0xFF5EEAD4.toInt()
+            fill.color = styleNeon()
             c.drawCircle(youX, youY, 9f * dp, fill)
 
             label(c, "YOU", trackX - 22f * dp, youY + 4f * dp, 10f, 0xFF7FE7C8.toInt())
@@ -2999,6 +3045,8 @@ class GameView(context: Context) : View(context) {
     private val clearBtn = RectF()
     private val powersBtn = RectF()
     private val powerCardBtn = arrayOf(RectF(), RectF(), RectF(), RectF(), RectF())
+    private val styleHomeBtn = RectF()
+    private val styleCardBtn = arrayOf(RectF(), RectF(), RectF(), RectF())
     private val win30Btn = RectF()
     private val win60Btn = RectF()
     private val saveVideoBtn = RectF()
@@ -3054,7 +3102,7 @@ class GameView(context: Context) : View(context) {
             if (p == PHASE_HOME || p == PHASE_LEVELS || p == PHASE_MODE) { recorder?.cancel(); sfx.tapStop() }
         }
         // music: menu screens -> calm loop, gameplay -> game loop
-        if (p == PHASE_HOME || p == PHASE_MODE || p == PHASE_LEVELS || p == PHASE_HOWTO || p == PHASE_SETTINGS || p == PHASE_SOON) {
+        if (p == PHASE_HOME || p == PHASE_MODE || p == PHASE_LEVELS || p == PHASE_HOWTO || p == PHASE_SETTINGS || p == PHASE_SOON || p == PHASE_STYLE) {
             sfx.startMusic(0)
         } else if (p == PHASE_CALIB || p == PHASE_SCAN || p == PHASE_COUNT || p == PHASE_PLAY) {
             sfx.startMusic(1)
@@ -3096,8 +3144,8 @@ class GameView(context: Context) : View(context) {
 
         // current level card
         val cur = currentLevelIndex()
-        val cardTop = chh * 0.26f
-        val cardH = 128f * dp
+        val cardTop = chh * 0.22f
+        val cardH = 118f * dp
         rect.set(20f * dp, cardTop, cw - 20f * dp, cardTop + cardH)
         glassCard(c, rect, 24f * dp)
 
@@ -3148,6 +3196,35 @@ class GameView(context: Context) : View(context) {
             drawIcon(c, icons[i], r.centerX(), r.top + 32f * dp, 28f * dp)
             label(c, names[i], r.centerX(), r.bottom - 16f * dp, 9.5f, UI_MUTED)
         }
+
+        // STYLE card (pick the look of the corridor and the wall)
+        val styleTop = tileTop + tileH + 12f * dp
+        styleHomeBtn.set(20f * dp, styleTop, cw - 20f * dp, styleTop + 64f * dp)
+        fill.shader = LinearGradient(styleHomeBtn.left, styleHomeBtn.top, styleHomeBtn.right, styleHomeBtn.bottom, 0x2E5EEAD4, 0xC00E1628.toInt(), Shader.TileMode.CLAMP)
+        c.drawRoundRect(styleHomeBtn, 20f * dp, 20f * dp, fill)
+        fill.shader = null
+        stroke.shader = null
+        stroke.color = 0x575EEAD4
+        stroke.strokeWidth = 1f * dp
+        c.drawRoundRect(styleHomeBtn, 20f * dp, 20f * dp, stroke)
+
+        rect.set(styleHomeBtn.left + 14f * dp, styleHomeBtn.centerY() - 17f * dp, styleHomeBtn.left + 48f * dp, styleHomeBtn.centerY() + 17f * dp)
+        fill.color = 0x295EEAD4
+        c.drawRoundRect(rect, 12f * dp, 12f * dp, fill)
+        for (k in 0 until 4) {
+            fill.color = STYLE_NEON[k]
+            c.drawCircle(rect.left + 10f * dp + (k % 2) * 9f * dp, rect.top + 11f * dp + (k / 2) * 10f * dp, 3f * dp, fill)
+        }
+
+        label(c, "STYLE", styleHomeBtn.left + 58f * dp, styleHomeBtn.centerY() - 6f * dp, 9f, UI_MUTED, Paint.Align.LEFT)
+        label(c, STYLE_NAMES[styleIndex.coerceIn(0, STYLE_NAMES.size - 1)], styleHomeBtn.left + 58f * dp, styleHomeBtn.centerY() + 12f * dp, 14f, 0xFFEAF6FF.toInt(), Paint.Align.LEFT)
+
+        for (k in 0 until 4) {
+            val dx = styleHomeBtn.right - 44f * dp - (3 - k) * 18f * dp
+            fill.color = STYLE_NEON[k]
+            c.drawCircle(dx, styleHomeBtn.centerY(), if (k == styleIndex) 6f * dp else 4.5f * dp, fill)
+        }
+        label(c, "\u203A", styleHomeBtn.right - 12f * dp, styleHomeBtn.centerY() + 6f * sp, 20f, UI_DIM, Paint.Align.RIGHT)
 
         // endless card + tip
         val bestTop = chh - 108f * dp
@@ -3220,6 +3297,75 @@ class GameView(context: Context) : View(context) {
         }
 
         label(c, "in ENDLESS: 50 clean walls  ->  meter full  ->  double tap", cx, y + 16f * dp, 11f, UI_DIM)
+    }
+
+    private fun drawStyle(c: Canvas) {
+        uiBg(c)
+        drawTopBack(c, backBtn)
+        label(c, "STYLE", cx, 60f * dp, 15f, UI_TEXT)
+        label(c, "the look of the corridor, the neon and the wall", 20f * dp, 98f * dp, 11.5f, UI_MUTED, Paint.Align.LEFT)
+
+        val left = 20f * dp
+        val right = cw - 20f * dp
+        var y = 116f * dp
+        val rowH = 96f * dp
+        val gap = 12f * dp
+        val selIdx = styleIndex.coerceIn(0, STYLE_NAMES.size - 1)
+        for (i in 0..3) {
+            val r = RectF(left, y, right, y + rowH)
+            styleCardBtn[i].set(r)
+            val sel = i == selIdx
+            if (sel) {
+                fill.shader = LinearGradient(r.left, r.top, r.right, r.bottom, 0x8C30509E.toInt(), 0xCC0E182C.toInt(), Shader.TileMode.CLAMP)
+                c.drawRoundRect(r, 20f * dp, 20f * dp, fill)
+                fill.shader = null
+                stroke.shader = null
+                stroke.color = 0x8CFFD23F.toInt()
+                stroke.strokeWidth = 1.6f * dp
+                c.drawRoundRect(r, 20f * dp, 20f * dp, stroke)
+            } else {
+                glassCard(c, r, 20f * dp)
+            }
+
+            // preview tile: corridor colour + a little wall + neon edge
+            rect.set(r.left + 14f * dp, r.centerY() - 30f * dp, r.left + 78f * dp, r.centerY() + 30f * dp)
+            fill.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, STYLE_PREV_A[i], STYLE_PREV_B[i], Shader.TileMode.CLAMP)
+            c.drawRoundRect(rect, 14f * dp, 14f * dp, fill)
+            fill.shader = null
+            rect.set(rect.centerX() - 13f * dp, r.centerY() - 12f * dp, rect.centerX() + 13f * dp, r.centerY() + 18f * dp)
+            fill.color = STYLE_BRICK[i]
+            c.drawRoundRect(rect, 5f * dp, 5f * dp, fill)
+            rect.set(r.left + 14f * dp, r.centerY() - 30f * dp, r.left + 78f * dp, r.centerY() + 30f * dp)
+            stroke.color = STYLE_NEON[i]
+            stroke.strokeWidth = 2f * dp
+            c.drawRoundRect(rect, 14f * dp, 14f * dp, stroke)
+
+            label(c, STYLE_NAMES[i], r.left + 92f * dp, r.centerY() - 6f * dp, 13f, UI_TEXT, Paint.Align.LEFT)
+            label(c, STYLE_SUBS[i], r.left + 92f * dp, r.centerY() + 12f * dp,
+                fitTextSize(STYLE_SUBS[i], 10.5f, r.right - 46f * dp - (r.left + 92f * dp)), UI_MUTED, Paint.Align.LEFT)
+
+            val ccx = r.right - 30f * dp
+            val ccy = r.centerY()
+            fill.shader = null
+            if (sel) {
+                fill.color = UI_GOLD
+                c.drawCircle(ccx, ccy, 11f * dp, fill)
+                stroke.color = 0xFF1B1200.toInt()
+                stroke.strokeWidth = 2.2f * dp
+                path.reset()
+                path.moveTo(ccx - 4.5f * dp, ccy)
+                path.lineTo(ccx - 1f * dp, ccy + 3.5f * dp)
+                path.lineTo(ccx + 5f * dp, ccy - 4f * dp)
+                c.drawPath(path, stroke)
+            } else {
+                stroke.color = 0x2EFFFFFF
+                stroke.strokeWidth = 1.4f * dp
+                c.drawCircle(ccx, ccy, 11f * dp, stroke)
+            }
+            y += rowH + gap
+        }
+
+        label(c, "NEON NIGHT is the default look", cx, y + 16f * dp, 11f, UI_DIM)
     }
 
     private fun drawVideoSettings(c: Canvas) {
@@ -4264,6 +4410,19 @@ class GameView(context: Context) : View(context) {
                     if (howBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOWTO); return true }
                     if (powersBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_POWERS); return true }
                     if (settingsBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_SETTINGS); return true }
+                    if (styleHomeBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_STYLE); return true }
+                }
+                PHASE_STYLE -> {
+                    for (i in 0..3) {
+                        if (styleCardBtn[i].contains(x, y)) {
+                            styleIndex = i
+                            prefs.edit().putInt("style", i).apply()
+                            applyStyle()
+                            sfx.tick()
+                            return true
+                        }
+                    }
+                    if (backBtn.contains(x, y)) { sfx.tick(); setPhase(PHASE_HOME); return true }
                 }
                 PHASE_SETTINGS -> {
                     if (liveCamBtn.contains(x, y)) { toggleLiveCam(); sfx.tick(); return true }
@@ -4483,7 +4642,7 @@ class GameView(context: Context) : View(context) {
     fun handleBack(): Boolean {
         when (phase) {
             PHASE_HOME, PHASE_SPLASH -> return false
-            PHASE_HOWTO, PHASE_SETTINGS, PHASE_SOON, PHASE_MODE -> { setPhase(PHASE_HOME); return true }
+            PHASE_HOWTO, PHASE_SETTINGS, PHASE_SOON, PHASE_MODE, PHASE_STYLE -> { setPhase(PHASE_HOME); return true }
             PHASE_VIDEO -> { setPhase(PHASE_SETTINGS); return true }
             PHASE_POWERS -> { setPhase(PHASE_HOME); return true }
             PHASE_LEVELS -> { setPhase(PHASE_HOME); return true }
