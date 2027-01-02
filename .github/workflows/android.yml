@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, ui-v2-styles ]
     paths:
       - 'android/**'
       - '.github/workflows/android.yml'
@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Checkout (public clone)
         run: |
-          git clone --depth 1 --branch main https://github.com/${{ github.repository }}.git .
+          git clone --depth 1 --branch "${GITHUB_REF_NAME}" https://github.com/${{ github.repository }}.git .
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
