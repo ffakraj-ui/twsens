@@ -3,6 +3,10 @@ package com.tw.dodgewalls
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.util.Log
 import android.view.Surface
 import com.google.android.filament.Box
@@ -75,6 +79,19 @@ class Scene3D(private val ctx: Context) {
     private var surfaceW = 1
     private var surfaceH = 1
 
+    // style: hue shift + colour multipliers for the corridor / wall, and the clear colour
+    private var corrMul = floatArrayOf(1f, 1f, 1f)
+    private var wallMul = floatArrayOf(1f, 1f, 1f)
+    private val corrBmp = ArrayList<Bitmap>()
+    private val wallBmp = ArrayList<Bitmap>()
+    private val corrTexNow = ArrayList<Texture>()
+    private val wallTexNow = ArrayList<Texture>()
+    private val oneMul = floatArrayOf(1f, 1f, 1f)
+    private val texSampler = TextureSampler(
+        TextureSampler.MinFilter.LINEAR, TextureSampler.MagFilter.LINEAR,
+        TextureSampler.WrapMode.REPEAT
+    )
+
     companion object {
         @JvmField var lastError: String = ""
         const val MAX_TILES = 30
@@ -126,10 +143,12 @@ class Scene3D(private val ctx: Context) {
 
             step = "textures"
             whiteTex = solidTexture(e, 255, 255, 255)
-            val corrTex = ArrayList<Texture>()
-            val wallTex = ArrayList<Texture>()
-            for (i in 0..1) readBitmap("tex/corridor_$i.png")?.let { corrTex.add(textureFrom(e, it)) }
-            for (i in 0..1) readBitmap("tex/wall_$i.png")?.let { wallTex.add(textureFrom(e, it)) }
+            for (i in 0..1) readBitmap("tex/corridor_$i.png")?.let { corrBmp.add(it) }
+            for (i in 0..1) readBitmap("tex/wall_$i.png")?.let { wallBmp.add(it) }
+            for (b in corrBmp) corrTexNow.add(textureFrom(e, b))
+            for (b in wallBmp) wallTexNow.add(textureFrom(e, b))
+            val corrTex = corrTexNow
+            val wallTex = wallTexNow
 
             step = "models"
             val cm = buildModel(e, "models/corridor.bin", corrTex) ?: run { lastError = "corridor model"; return false }
@@ -147,7 +166,7 @@ class Scene3D(private val ctx: Context) {
                     if (md === cm) corrTex.getOrNull(md.texOf[m]) ?: whiteTex!! else wallTex.getOrNull(md.texOf[m]) ?: whiteTex!!
                 } else whiteTex!!
                 mi.setParameter("baseColorMap", t, sampler)
-                setTint(mi, md.tint[m], 1f)
+                setTint(mi, md.tint[m], 1f, oneMul)
             }
             for (k in 0 until CORRIDOR_SEGS) {
                 for (m in 0 until cm.matCount) {
@@ -172,8 +191,8 @@ class Scene3D(private val ctx: Context) {
         }
     }
 
-    private fun setTint(mi: MaterialInstance, tint: FloatArray, shade: Float) {
-        mi.setParameter("tint", tint[0] * shade, tint[1] * shade, tint[2] * shade, 1f)
+    private fun setTint(mi: MaterialInstance, tint: FloatArray, shade: Float, mul: FloatArray) {
+        mi.setParameter("tint", tint[0] * shade * mul[0], tint[1] * shade * mul[1], tint[2] * shade * mul[2], 1f)
     }
 
     // ------------------------------------------------------------ asset load
@@ -363,7 +382,7 @@ class Scene3D(private val ctx: Context) {
                 val shade = (1f - dz * 0.035f).coerceIn(0.2f, 1f)
                 for (m in 0 until cm.matCount) {
                     val mi = miCorr.getOrNull(k * cm.matCount + m) ?: continue
-                    setTint(mi, cm.tint[m], shade)
+                    setTint(mi, cm.tint[m], shade, corrMul)
                 }
                 // model X (length) -> world -Z, model Z (width) -> world X, Y up; floor at -halfH
                 mSeg[0] = 0f; mSeg[1] = 0f; mSeg[2] = -1f; mSeg[3] = 0f
@@ -397,6 +416,85 @@ class Scene3D(private val ctx: Context) {
 
     fun hideTile(i: Int) {
         setTile(i, 0f, -999f, 0f, 0.001f, 0.001f)
+    }
+
+    // ---------------------------------------------------------------- style
+
+    /** hue shift a bitmap (0 = original) */
+    private fun hueShift(src: Bitmap, deg: Float): Bitmap {
+        if (deg == 0f) return src
+        val rad = Math.toRadians(deg.toDouble())
+        val c = Math.cos(rad).toFloat()
+        val s = Math.sin(rad).toFloat()
+        val m = floatArrayOf(
+            0.213f + c * 0.787f - s * 0.213f, 0.715f - c * 0.715f - s * 0.715f, 0.072f - c * 0.072f + s * 0.928f, 0f, 0f,
+            0.213f - c * 0.213f + s * 0.143f, 0.715f + c * 0.285f + s * 0.140f, 0.072f - c * 0.072f - s * 0.283f, 0f, 0f,
+            0.213f - c * 0.213f - s * 0.787f, 0.715f - c * 0.715f + s * 0.715f, 0.072f + c * 0.928f + s * 0.072f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(out)
+        val p = Paint()
+        p.colorFilter = ColorMatrixColorFilter(ColorMatrix(m))
+        cv.drawBitmap(src, 0f, 0f, p)
+        return out
+    }
+
+    /**
+     * style: hue shift (degrees) for the corridor and the wall textures, colour multipliers,
+     * and the background clear colour. Called when the player picks a style.
+     */
+    fun setStyle(corrHue: Float, wallHue: Float, corrTint: FloatArray, wallTint: FloatArray, clear: FloatArray) {
+        corrMul = corrTint
+        wallMul = wallTint
+        val e = engine
+        if (e != null && ready) {
+            try {
+                val newCorr = ArrayList<Texture>()
+                val newWall = ArrayList<Texture>()
+                for (b in corrBmp) newCorr.add(textureFrom(e, hueShift(b, corrHue)))
+                for (b in wallBmp) newWall.add(textureFrom(e, hueShift(b, wallHue)))
+
+                val cm = corridorModel
+                if (cm != null) {
+                    for (k in 0 until CORRIDOR_SEGS) {
+                        for (m in 0 until cm.matCount) {
+                            val mi = miCorr.getOrNull(k * cm.matCount + m) ?: continue
+                            val ti = cm.texOf[m]
+                            val t = if (ti >= 0) newCorr.getOrNull(ti) ?: whiteTex!! else whiteTex!!
+                            mi.setParameter("baseColorMap", t, texSampler)
+                            setTint(mi, cm.tint[m], 1f, corrMul)
+                        }
+                    }
+                }
+                val wm = wallModel
+                if (wm != null) {
+                    for (k in 0 until MAX_TILES) {
+                        for (m in 0 until wm.matCount) {
+                            val mi = miWall.getOrNull(k * wm.matCount + m) ?: continue
+                            val ti = wm.texOf[m]
+                            val t = if (ti >= 0) newWall.getOrNull(ti) ?: whiteTex!! else whiteTex!!
+                            mi.setParameter("baseColorMap", t, texSampler)
+                            setTint(mi, wm.tint[m], 1f, wallMul)
+                        }
+                    }
+                }
+
+                for (t in corrTexNow) { allTextures.remove(t); try { e.destroyTexture(t) } catch (x: Throwable) { } }
+                for (t in wallTexNow) { allTextures.remove(t); try { e.destroyTexture(t) } catch (x: Throwable) { } }
+                corrTexNow.clear(); corrTexNow.addAll(newCorr)
+                wallTexNow.clear(); wallTexNow.addAll(newWall)
+            } catch (t: Throwable) { }
+        }
+        try {
+            val r = renderer
+            if (r != null) {
+                val co = Renderer.ClearOptions()
+                co.clear = true
+                co.clearColor = floatArrayOf(clear[0], clear[1], clear[2], 1.0f)
+                r.setClearOptions(co)
+            }
+        } catch (t: Throwable) { }
     }
 
     // --------------------------------------------------------------- camera
