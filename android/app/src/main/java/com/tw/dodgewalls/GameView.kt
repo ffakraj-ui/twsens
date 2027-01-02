@@ -470,7 +470,6 @@ class GameView(context: Context) : View(context) {
         recOn = prefs.getBoolean("record", false)
         micOn = prefs.getBoolean("mic", false)
         powerChoice = prefs.getInt("powerchoice", PWR_AUTO)
-        styleIndex = prefs.getInt("style", 0).coerceIn(0, 3)
         recFullEndless = prefs.getBoolean("fullendless", false)
         recWindow = prefs.getInt("window", 30)
         recorder = VideoRecorder(context)
@@ -1932,7 +1931,7 @@ class GameView(context: Context) : View(context) {
         floatArrayOf(0.006f, 0.016f, 0.024f),
         floatArrayOf(0.014f, 0.008f, 0.028f)
     )
-    private var styleIndex = 0
+    private var styleIndex = prefs.getInt("style", 0).coerceIn(0, 3)
 
     private fun styleNeon(): Int = STYLE_NEON[styleIndex.coerceIn(0, STYLE_NEON.size - 1)]
 
