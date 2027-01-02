@@ -470,7 +470,7 @@ class GameView(context: Context) : View(context) {
         recOn = prefs.getBoolean("record", false)
         micOn = prefs.getBoolean("mic", false)
         powerChoice = prefs.getInt("powerchoice", PWR_AUTO)
-        styleIndex = prefs.getInt("style", 0).coerceIn(0, STYLE_NAMES.size - 1)
+        styleIndex = prefs.getInt("style", 0).coerceIn(0, 3)
         recFullEndless = prefs.getBoolean("fullendless", false)
         recWindow = prefs.getInt("window", 30)
         recorder = VideoRecorder(context)
