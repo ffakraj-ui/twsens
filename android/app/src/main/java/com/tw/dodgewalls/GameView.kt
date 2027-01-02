@@ -3235,6 +3235,15 @@ class GameView(context: Context) : View(context) {
         label(c, "Lean left or right  -  lift your head to jump", cx, chh - 34f * dp, 10.5f, UI_DIM)
     }
 
+    private val POWER_DESCS = arrayOf(
+        "blocks one hit for you",
+        "score x5 on every wall",
+        "everything moves in slow motion",
+        "plays the right gap automatically",
+        "4x speed, auto-play, score x3"
+    )
+    private val PWR_SECS = arrayOf("lasts 30s or 1 hit", "lasts 15s", "lasts 15s", "lasts 35s", "lasts 10s")
+
     private fun drawPowers(c: Canvas) {
         uiBg(c)
         drawTopBack(c, backBtn)
